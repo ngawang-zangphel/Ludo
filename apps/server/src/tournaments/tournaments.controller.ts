@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import {
+  ImportPlayersResultDto,
   ParticipantDto,
   TournamentDto,
   TournamentSnakesRulesUpdateDto,
@@ -8,6 +9,7 @@ import {
 import { TournamentsService } from './tournaments.service';
 import {
   CreateTournamentDto,
+  ImportPlayersDto,
   RegisterParticipantDto,
   RenameTournamentDto,
   UpdateTournamentSnakesRulesDto,
@@ -86,5 +88,14 @@ export class TournamentsController {
   @Roles(UserRole.ADMIN)
   advance(@Param('id') id: string, @Param('roundNumber') roundNumber: string): Promise<{ ok: true }> {
     return this.tournaments.advance(id, Number(roundNumber)).then(() => ({ ok: true }));
+  }
+
+  @Post(':id/import-players')
+  @Roles(UserRole.ADMIN)
+  importPlayers(
+    @Param('id') id: string,
+    @Body() dto: ImportPlayersDto
+  ): Promise<ImportPlayersResultDto> {
+    return this.tournaments.importPlayers(id, dto);
   }
 }

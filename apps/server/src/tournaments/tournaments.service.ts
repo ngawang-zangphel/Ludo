@@ -6,6 +6,7 @@ import {
   DEFAULT_LUDO_RULES,
   GameType,
   isSnakesRules,
+  ImportPlayersResultDto,
   ParticipantDto,
   ParticipantStatus,
   resolveMarriageRules,
@@ -23,6 +24,7 @@ import {
 } from './schemas/participant.schema';
 import {
   CreateTournamentDto,
+  ImportPlayersDto,
   RegisterParticipantDto,
   UpdateTournamentSnakesRulesDto,
 } from './dto/tournament.dto';
@@ -296,6 +298,99 @@ export class TournamentsService {
     await tournament.save();
   }
 
+  async importPlayers(tournamentId: string, dto: ImportPlayersDto): Promise<ImportPlayersResultDto> {
+    const tournament = await this.require(tournamentId);
+    const uniqueIds = [...new Set(dto.userIds.filter(Boolean))];
+    if (!uniqueIds.length) {
+      throw new BadRequestException('Select at least one player to import');
+    }
+
+    const registered: string[] = [];
+    const alreadyRegistered: string[] = [];
+    const failed: ImportPlayersResultDto['failed'] = [];
+
+    for (const userId of uniqueIds) {
+      try {
+        const existing = await this.participants
+          .findOne({ tournamentId: tournament._id, userId: new Types.ObjectId(userId) })
+          .exec();
+        if (existing) {
+          alreadyRegistered.push(userId);
+          continue;
+        }
+        await this.register(tournamentId, { userId });
+        registered.push(userId);
+      } catch (error) {
+        failed.push({
+          matchId: userId,
+          reason: error instanceof Error ? error.message : 'Could not register that player',
+        });
+      }
+    }
+
+    const readyIds = uniqueIds.filter((id) => !failed.some((row) => row.matchId === id));
+    const leftover: ImportPlayersResultDto['leftover'] = [];
+    const seated: string[] = [];
+    const matchIds: string[] = [];
+
+    if (dto.seat !== false && readyIds.length >= 2) {
+      const round =
+        tournament.rounds.find((item) => item.number === (dto.roundNumber ?? tournament.rounds[0]?.number)) ??
+        tournament.rounds[0];
+      const { groups, leftoverIds } = chunkPlayerIds(readyIds, maxPlayersForGame(tournament.gameType));
+      for (const leftoverId of leftoverIds) {
+        leftover.push({
+          userId: leftoverId,
+          name: (await this.users.findById(leftoverId).catch(() => null))?.name ?? leftoverId,
+        });
+      }
+
+      let matchNumber: number | undefined;
+      for (const group of groups) {
+        if (group.length < 2) {
+          continue;
+        }
+        try {
+          const created = await this.matches.create({
+            tournamentId,
+            round: round?.name,
+            roundNumber: round?.number,
+            matchNumber,
+            playerUserIds: group,
+          });
+          matchNumber = created.matchNumber + 1;
+          matchIds.push(created.id);
+          seated.push(...group);
+        } catch (error) {
+          failed.push({
+            matchId: group[0] ?? tournamentId,
+            reason: error instanceof Error ? error.message : 'Could not seat that group',
+          });
+        }
+      }
+
+      if (matchIds.length && tournament.status !== TournamentStatus.COMPLETED) {
+        tournament.status = TournamentStatus.LIVE;
+        await tournament.save();
+      }
+    } else if (dto.seat !== false && readyIds.length === 1) {
+      const leftoverId = readyIds[0];
+      if (leftoverId) {
+        const user = await this.users.findById(leftoverId).catch(() => null);
+        leftover.push({ userId: leftoverId, name: user?.name ?? leftoverId });
+      }
+    }
+
+    logEvent('Players imported into tournament', {
+      tournamentId,
+      registered: registered.length,
+      seated: seated.length,
+      leftover: leftover.length,
+    });
+
+    return { registered, alreadyRegistered, seated, leftover, matchIds, failed };
+  }
+
   async remove(id: string): Promise<{ ok: true }> {
     const tournament = await this.require(id);
     await this.matches.removeByTournamentId(id);
@@ -343,4 +438,27 @@ export class TournamentsService {
       updatedAt: tournament.updatedAt?.toISOString() ?? new Date().toISOString(),
     };
   }
+}
+
+function chunkPlayerIds(
+  ids: string[],
+  groupSize: number
+): { groups: string[][]; leftoverIds: string[] } {
+  const size = Math.max(2, Math.min(12, Math.floor(groupSize)));
+  const queue = [...ids];
+  const groups: string[][] = [];
+  while (queue.length >= size) {
+    groups.push(queue.splice(0, size));
+  }
+  if (queue.length === 1 && groups.length > 0) {
+    const last = groups[groups.length - 1];
+    const extra = last?.pop();
+    const pair = queue.shift();
+    if (extra && pair) {
+      groups.push([extra, pair]);
+    }
+  } else if (queue.length >= 2) {
+    groups.push(queue.splice(0, queue.length));
+  }
+  return { groups, leftoverIds: queue };
 }

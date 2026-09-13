@@ -134,6 +134,15 @@ export interface TournamentSnakesRulesUpdateDto {
   failed: BulkMatchFailureDto[];
 }
 
+export interface ImportPlayersResultDto {
+  registered: string[];
+  alreadyRegistered: string[];
+  seated: string[];
+  leftover: Array<{ userId: string; name: string }>;
+  matchIds: string[];
+  failed: BulkMatchFailureDto[];
+}
+
 export interface MatchResultDto {
   id: string;
   matchId: string;

@@ -5,6 +5,7 @@ import {
   BulkMatchAction,
   BulkMatchActionResultDto,
   BulkUserCreateResultDto,
+  ImportPlayersResultDto,
   MatchDetailDto,
   MatchResultDto,
   MatchStatus,
@@ -297,6 +298,15 @@ export class ArenaApiService {
   advance(tournamentId: string, roundNumber: number): Promise<{ ok: true }> {
     return firstValueFrom(
       this.http.post<{ ok: true }>(`/api/tournaments/${tournamentId}/rounds/${roundNumber}/advance`, {})
+    );
+  }
+
+  importPlayers(
+    tournamentId: string,
+    body: { userIds: string[]; seat?: boolean; roundNumber?: number }
+  ): Promise<ImportPlayersResultDto> {
+    return firstValueFrom(
+      this.http.post<ImportPlayersResultDto>(`/api/tournaments/${tournamentId}/import-players`, body)
     );
   }
 

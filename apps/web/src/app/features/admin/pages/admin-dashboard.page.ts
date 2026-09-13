@@ -14,6 +14,8 @@ import {
   MAX_CONSECUTIVE_AUTO_TURNS,
   MatchStatus,
   MatchSummaryDto,
+  TournamentDto,
+  TournamentStatus,
 } from '@ludo-game/shared-types';
 import { ArenaApiService } from '../../../core/api/arena-api.service';
 import { AdminRealtimeService } from '../../../core/socket/admin-realtime.service';
@@ -24,12 +26,15 @@ import {
   gameTypeLabel,
   httpErrorMessage,
   matchPlacements,
+  matchQualifiers,
   placeLabel,
   playerNames,
   readyCountLabel,
 } from '../../../shared/format';
 
 type Filter = 'ALL' | MatchStatus;
+type PlaceCap = 1 | 2 | 3 | 4;
+type PoolSource = 'selected' | 'tournament';
 
 @Component({
   selector: 'ludo-admin-dashboard-page',
@@ -95,8 +100,130 @@ type Filter = 'ALL' | MatchStatus;
         </div>
       </div>
 
+      <section class="mt-5 rounded-2xl border border-arena-gold/30 bg-arena-gold/5 p-3 sm:rounded-3xl sm:p-5">
+        <div class="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p class="text-[10px] uppercase tracking-[0.22em] text-arena-gold/80">Promote finishers</p>
+            <h2 class="mt-1 font-display text-lg text-white">Register winners into a tournament</h2>
+          </div>
+          <p class="text-sm text-arena-mist/70">{{ qualifierPreview().length }} in pool</p>
+        </div>
+
+        <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label class="block min-w-0">
+            <span class="mb-1 block text-[11px] uppercase tracking-wider text-arena-mist/50">Places</span>
+            <select
+              class="w-full rounded-full border border-arena-line bg-arena-navy px-3 py-2 text-sm text-white"
+              [value]="placeCap()"
+              (change)="setPlaceCap($any($event.target).value)"
+            >
+              @for (cap of placeCaps; track cap) {
+                <option [value]="cap">{{ placeCapLabel(cap) }}</option>
+              }
+            </select>
+          </label>
+          <label class="block min-w-0">
+            <span class="mb-1 block text-[11px] uppercase tracking-wider text-arena-mist/50">Take from</span>
+            <select
+              class="w-full rounded-full border border-arena-line bg-arena-navy px-3 py-2 text-sm text-white"
+              [value]="poolSource()"
+              (change)="poolSource.set($any($event.target).value)"
+            >
+              <option value="selected">Selected matches</option>
+              <option value="tournament">Previous tournament</option>
+            </select>
+          </label>
+          @if (poolSource() === 'tournament') {
+            <label class="block min-w-0">
+              <span class="mb-1 block text-[11px] uppercase tracking-wider text-arena-mist/50">Source tournament</span>
+              <select
+                class="w-full rounded-full border border-arena-line bg-arena-navy px-3 py-2 text-sm text-white"
+                [value]="sourceTournamentId()"
+                (change)="sourceTournamentId.set($any($event.target).value)"
+              >
+                <option value="">Choose a tournament</option>
+                @for (item of catalog(); track item.id) {
+                  <option [value]="item.id">{{ item.name }}</option>
+                }
+              </select>
+            </label>
+          }
+          <label class="block min-w-0">
+            <span class="mb-1 block text-[11px] uppercase tracking-wider text-arena-mist/50">Assign to</span>
+            <select
+              class="w-full rounded-full border border-arena-line bg-arena-navy px-3 py-2 text-sm text-white"
+              [value]="targetTournamentId()"
+              (change)="setTargetTournament($any($event.target).value)"
+            >
+              <option value="">Choose a tournament</option>
+              @for (item of assignableTournaments(); track item.id) {
+                <option [value]="item.id">{{ item.name }}</option>
+              }
+            </select>
+          </label>
+          @if (targetRounds().length) {
+            <label class="block min-w-0">
+              <span class="mb-1 block text-[11px] uppercase tracking-wider text-arena-mist/50">Round</span>
+              <select
+                class="w-full rounded-full border border-arena-line bg-arena-navy px-3 py-2 text-sm text-white"
+                [value]="targetRoundNumber()"
+                (change)="setTargetRound($any($event.target).value)"
+              >
+                @for (round of targetRounds(); track round.number) {
+                  <option [value]="round.number">{{ labelFor(round.name) }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+
+        <label class="mt-3 flex items-center gap-2 text-sm text-arena-mist/80">
+          <input type="checkbox" [checked]="seatImported()" (change)="seatImported.set($any($event.target).checked)" />
+          Create tables in the target tournament
+        </label>
+
+        @if (qualifierPreview().length) {
+          <div class="mt-3 flex flex-wrap gap-2">
+            @for (player of qualifierPreview(); track player.userId) {
+              <span class="inline-flex max-w-full items-center gap-2 rounded-full border border-arena-line bg-arena-navy/80 px-3 py-1 text-xs">
+                <span class="font-display text-arena-gold">{{ placeLabel(player.place) }}</span>
+                <span class="truncate text-white">{{ player.name }}</span>
+                <button type="button" class="text-arena-mist/50 hover:text-piece-red" (click)="excludeQualifier(player.userId)">
+                  Remove
+                </button>
+              </span>
+            }
+          </div>
+        } @else {
+          <p class="mt-3 text-sm text-arena-mist/60">
+            @if (poolSource() === 'selected') {
+              Select completed matches, then choose how many places to take.
+            } @else {
+              Pick a previous tournament to pull finishers from.
+            }
+          </p>
+        }
+
+        <div class="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="btn-gold disabled:cursor-not-allowed disabled:opacity-40"
+            [disabled]="!canImport() || importBusy()"
+            (click)="importQualifiers()"
+          >
+            {{ seatImported() ? 'Register & seat' : 'Register' }} {{ qualifierPreview().length || '' }}
+          </button>
+          @if (excludedIds().length) {
+            <button type="button" class="btn-ghost" (click)="excludedIds.set([])">Restore removed</button>
+          }
+        </div>
+      </section>
+
       @if (error()) {
         <p class="mt-4 text-piece-red">{{ error() }}</p>
+      }
+      @if (importNote()) {
+        <p class="mt-2 text-sm text-arena-gold">{{ importNote() }}</p>
       }
 
       <div class="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
@@ -150,7 +277,7 @@ type Filter = 'ALL' | MatchStatus;
                     · <span class="text-arena-gold">On broadcast</span>
                   }
                 </p>
-                @if (matchPlacements(match); as places) {
+                @if (matchPlacements(match).slice(0, placeCap()); as places) {
                   @if (places.length) {
                     <div class="mt-3 rounded-2xl border border-arena-gold/25 bg-arena-gold/5 px-3 py-2">
                       <p class="text-[10px] uppercase tracking-[0.22em] text-arena-gold/70">Standings</p>
@@ -291,6 +418,17 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
   ];
   readonly filter = signal<Filter>('ALL');
   readonly tournamentId = signal<string | 'ALL'>('ALL');
+  readonly placeCaps: PlaceCap[] = [1, 2, 3, 4];
+  readonly placeCap = signal<PlaceCap>(1);
+  readonly poolSource = signal<PoolSource>('selected');
+  readonly sourceTournamentId = signal('');
+  readonly targetTournamentId = signal('');
+  readonly targetRoundNumber = signal(1);
+  readonly seatImported = signal(true);
+  readonly excludedIds = signal<string[]>([]);
+  readonly catalog = signal<TournamentDto[]>([]);
+  readonly importBusy = signal(false);
+  readonly importNote = signal<string | null>(null);
   readonly error = signal<string | null>(null);
   readonly selectedIds = signal<string[]>([]);
   readonly bulkBusy = signal(false);
@@ -331,16 +469,57 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
     return visible.length > 0 && visible.every((match) => this.selectedIds().includes(match.id));
   });
 
+  readonly assignableTournaments = computed(() =>
+    this.catalog().filter((tournament) => tournament.status !== TournamentStatus.CANCELLED)
+  );
+
+  readonly targetRounds = computed(() => {
+    const target = this.catalog().find((tournament) => tournament.id === this.targetTournamentId());
+    return target?.rounds ?? [];
+  });
+
+  readonly qualifierPreview = computed(() => {
+    const cap = this.placeCap();
+    const excluded = new Set(this.excludedIds());
+    const sourceMatches =
+      this.poolSource() === 'selected'
+        ? this.realtime.matches().filter((match) => this.selectedIds().includes(match.id))
+        : this.realtime
+            .matches()
+            .filter((match) => match.tournamentId === this.sourceTournamentId());
+    const best = new Map<string, { userId: string; name: string; place: number }>();
+    for (const match of sourceMatches) {
+      for (const row of matchQualifiers(match, cap)) {
+        const current = best.get(row.userId);
+        if (!current || row.place < current.place) {
+          best.set(row.userId, row);
+        }
+      }
+    }
+    return [...best.values()]
+      .filter((player) => !excluded.has(player.userId))
+      .sort((left, right) => left.place - right.place || left.name.localeCompare(right.name));
+  });
+
+  readonly canImport = computed(
+    () => this.qualifierPreview().length > 0 && !!this.targetTournamentId()
+  );
+
   async ngOnInit(): Promise<void> {
     const fromQuery = this.route.snapshot.queryParamMap.get('tournamentId');
     if (fromQuery) {
       this.tournamentId.set(fromQuery);
     }
     try {
-      const [matches, broadcast] = await Promise.all([this.api.matches(), this.api.currentBroadcast()]);
+      const [matches, broadcast, tournaments] = await Promise.all([
+        this.api.matches(),
+        this.api.currentBroadcast(),
+        this.api.tournaments(),
+      ]);
       this.realtime.matches.set(matches);
       this.realtime.broadcastMatchId.set(broadcast.matchId);
       this.realtime.broadcastView3d.set(broadcast.view3d);
+      this.catalog.set(tournaments);
     } catch (error) {
       this.error.set(httpErrorMessage(error));
     }
@@ -351,8 +530,76 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
     this.realtime.unsubscribe();
   }
 
-  labelFor(item: Filter): string {
+  labelFor(item: Filter | string): string {
     return String(item).replace(/_/g, ' ');
+  }
+
+  setPlaceCap(value: string): void {
+    const next = Number(value);
+    this.placeCap.set(next === 2 || next === 3 || next === 4 ? next : 1);
+  }
+
+  placeCapLabel(cap: PlaceCap): string {
+    if (cap === 1) {
+      return '1st only';
+    }
+    return `1st–${placeLabel(cap)}`;
+  }
+
+  setTargetTournament(id: string): void {
+    this.targetTournamentId.set(id);
+    const first = this.catalog().find((tournament) => tournament.id === id)?.rounds[0];
+    this.targetRoundNumber.set(first?.number ?? 1);
+  }
+
+  setTargetRound(value: string): void {
+    this.targetRoundNumber.set(Number(value) || 1);
+  }
+
+  excludeQualifier(userId: string): void {
+    this.excludedIds.update((ids) => (ids.includes(userId) ? ids : [...ids, userId]));
+  }
+
+  async importQualifiers(): Promise<void> {
+    const targetId = this.targetTournamentId();
+    const pool = this.qualifierPreview();
+    if (!targetId || !pool.length) {
+      return;
+    }
+    const target = this.catalog().find((tournament) => tournament.id === targetId);
+    const message = this.seatImported()
+      ? `Register ${pool.length} player(s) into ${target?.name ?? 'this tournament'} and seat them at new tables?`
+      : `Register ${pool.length} player(s) into ${target?.name ?? 'this tournament'}?`;
+    if (!window.confirm(message)) {
+      return;
+    }
+    this.importBusy.set(true);
+    this.importNote.set(null);
+    try {
+      await this.run(async () => {
+        const result = await this.api.importPlayers(targetId, {
+          userIds: pool.map((player) => player.userId),
+          seat: this.seatImported(),
+          roundNumber: this.targetRoundNumber(),
+        });
+        const parts = [
+          result.registered.length ? `Registered ${result.registered.length}` : '',
+          result.alreadyRegistered.length ? `${result.alreadyRegistered.length} already in` : '',
+          result.seated.length ? `seated ${result.seated.length}` : '',
+          result.matchIds.length ? `${result.matchIds.length} table(s)` : '',
+          result.leftover.length ? `leftover ${result.leftover.map((row) => row.name).join(', ')}` : '',
+        ].filter(Boolean);
+        this.importNote.set(parts.join(' · ') || 'Done.');
+        if (result.failed.length) {
+          throw new Error(result.failed.map((row) => row.reason).join(' · '));
+        }
+        const [matches, tournaments] = await Promise.all([this.api.matches(), this.api.tournaments()]);
+        this.realtime.matches.set(matches);
+        this.catalog.set(tournaments);
+      });
+    } finally {
+      this.importBusy.set(false);
+    }
   }
 
   setTournament(value: string): void {

@@ -1,4 +1,4 @@
-import { MatchSummaryDto } from '@ludo-game/shared-types';
+import { MatchStatus, MatchSummaryDto } from '@ludo-game/shared-types';
 
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds == null) {
@@ -93,6 +93,22 @@ export function placeLabel(place: number): string {
   if (place === 2) return '2nd';
   if (place === 3) return '3rd';
   return `${place}th`;
+}
+
+export function matchQualifiers(
+  match: MatchSummaryDto,
+  placeCap: number
+): Array<{ userId: string; name: string; place: number }> {
+  if (match.status !== MatchStatus.COMPLETED || placeCap < 1) {
+    return [];
+  }
+  return match.winnerIds.slice(0, placeCap).map((userId, index) => {
+    const name =
+      match.winnerNames[index] ??
+      match.players.find((player) => player.userId === userId)?.name ??
+      `Player ${index + 1}`;
+    return { userId, name, place: index + 1 };
+  });
 }
 
 /** Ranked finishers from match summary (1st, 2nd, …). */

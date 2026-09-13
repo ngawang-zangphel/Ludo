@@ -1,6 +1,8 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsMongoId,
@@ -111,4 +113,20 @@ export class UpdateTournamentSnakesRulesDto {
 export class RegisterParticipantDto {
   @IsMongoId()
   userId!: string;
+}
+
+export class ImportPlayersDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsMongoId({ each: true })
+  userIds!: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  seat?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  roundNumber?: number;
 }
