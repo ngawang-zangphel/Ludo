@@ -10,7 +10,10 @@ import {
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   BulkMatchAction,
+  GAME_TYPE_LABEL,
   GameType,
+  isMarriageRules,
+  isSnakesRules,
   MAX_CONSECUTIVE_AUTO_TURNS,
   MatchStatus,
   MatchSummaryDto,
@@ -156,12 +159,41 @@ type PoolSource = 'selected' | 'tournament';
               (change)="setTargetTournament($any($event.target).value)"
             >
               <option value="">Choose a tournament</option>
+              <option value="__new__">+ New tournament</option>
               @for (item of assignableTournaments(); track item.id) {
                 <option [value]="item.id">{{ item.name }}</option>
               }
             </select>
           </label>
-          @if (targetRounds().length) {
+          @if (creatingTournament()) {
+            <label class="block min-w-0 sm:col-span-2">
+              <span class="mb-1 block text-[11px] uppercase tracking-wider text-arena-mist/50">New tournament name</span>
+              <input
+                class="w-full rounded-full border border-arena-line bg-arena-navy px-3 py-2 text-sm text-white"
+                [value]="newTournamentName()"
+                (input)="newTournamentName.set($any($event.target).value)"
+                placeholder="e.g. Quarter-finals"
+              />
+            </label>
+            <div class="min-w-0 sm:col-span-2">
+              <p class="mb-1 text-[11px] uppercase tracking-wider text-arena-mist/50">Game</p>
+              <div class="flex flex-wrap gap-2">
+                @for (type of gameTypes; track type) {
+                  <button
+                    type="button"
+                    class="rounded-full px-3 py-1.5 text-sm"
+                    [class.bg-arena-gold]="newTournamentGameType() === type"
+                    [class.text-arena-ink]="newTournamentGameType() === type"
+                    [class.border]="newTournamentGameType() !== type"
+                    [class.border-arena-line]="newTournamentGameType() !== type"
+                    (click)="newTournamentGameType.set(type)"
+                  >
+                    {{ gameTypeNames[type] }}
+                  </button>
+                }
+              </div>
+            </div>
+          } @else if (targetRounds().length) {
             <label class="block min-w-0">
               <span class="mb-1 block text-[11px] uppercase tracking-wider text-arena-mist/50">Round</span>
               <select
@@ -424,6 +456,10 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
   readonly sourceTournamentId = signal('');
   readonly targetTournamentId = signal('');
   readonly targetRoundNumber = signal(1);
+  readonly newTournamentName = signal('');
+  readonly newTournamentGameType = signal<GameType>(GameType.LUDO);
+  readonly gameTypes = [GameType.LUDO, GameType.SNAKES, GameType.MARRIAGE];
+  readonly gameTypeNames = GAME_TYPE_LABEL;
   readonly seatImported = signal(true);
   readonly excludedIds = signal<string[]>([]);
   readonly catalog = signal<TournamentDto[]>([]);
@@ -473,7 +509,12 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
     this.catalog().filter((tournament) => tournament.status !== TournamentStatus.CANCELLED)
   );
 
+  readonly creatingTournament = computed(() => this.targetTournamentId() === '__new__');
+
   readonly targetRounds = computed(() => {
+    if (this.creatingTournament()) {
+      return [];
+    }
     const target = this.catalog().find((tournament) => tournament.id === this.targetTournamentId());
     return target?.rounds ?? [];
   });
@@ -501,9 +542,15 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
       .sort((left, right) => left.place - right.place || left.name.localeCompare(right.name));
   });
 
-  readonly canImport = computed(
-    () => this.qualifierPreview().length > 0 && !!this.targetTournamentId()
-  );
+  readonly canImport = computed(() => {
+    if (!this.qualifierPreview().length) {
+      return false;
+    }
+    if (this.creatingTournament()) {
+      return this.newTournamentName().trim().length > 0;
+    }
+    return !!this.targetTournamentId();
+  });
 
   async ngOnInit(): Promise<void> {
     const fromQuery = this.route.snapshot.queryParamMap.get('tournamentId');
@@ -548,8 +595,25 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
 
   setTargetTournament(id: string): void {
     this.targetTournamentId.set(id);
+    if (id === '__new__') {
+      this.newTournamentGameType.set(this.suggestedGameType());
+      if (!this.newTournamentName().trim()) {
+        const source = this.catalog().find((tournament) => tournament.id === this.sourceTournamentId());
+        this.newTournamentName.set(source ? `${source.name} — next` : '');
+      }
+      return;
+    }
     const first = this.catalog().find((tournament) => tournament.id === id)?.rounds[0];
     this.targetRoundNumber.set(first?.number ?? 1);
+  }
+
+  private suggestedGameType(): GameType {
+    const source = this.catalog().find((tournament) => tournament.id === this.sourceTournamentId());
+    if (source) {
+      return source.gameType;
+    }
+    const selected = this.realtime.matches().find((match) => this.selectedIds().includes(match.id));
+    return selected?.gameType ?? GameType.LUDO;
   }
 
   setTargetRound(value: string): void {
@@ -561,15 +625,17 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
   }
 
   async importQualifiers(): Promise<void> {
-    const targetId = this.targetTournamentId();
     const pool = this.qualifierPreview();
-    if (!targetId || !pool.length) {
+    if (!this.canImport() || !pool.length) {
       return;
     }
-    const target = this.catalog().find((tournament) => tournament.id === targetId);
+    const creating = this.creatingTournament();
+    const targetName = creating
+      ? this.newTournamentName().trim()
+      : this.catalog().find((tournament) => tournament.id === this.targetTournamentId())?.name;
     const message = this.seatImported()
-      ? `Register ${pool.length} player(s) into ${target?.name ?? 'this tournament'} and seat them at new tables?`
-      : `Register ${pool.length} player(s) into ${target?.name ?? 'this tournament'}?`;
+      ? `${creating ? 'Create' : 'Use'} ${targetName ?? 'this tournament'} and seat ${pool.length} player(s)?`
+      : `${creating ? 'Create' : 'Use'} ${targetName ?? 'this tournament'} and register ${pool.length} player(s)?`;
     if (!window.confirm(message)) {
       return;
     }
@@ -577,10 +643,11 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
     this.importNote.set(null);
     try {
       await this.run(async () => {
+        const targetId = creating ? (await this.createTargetTournament()).id : this.targetTournamentId();
         const result = await this.api.importPlayers(targetId, {
           userIds: pool.map((player) => player.userId),
           seat: this.seatImported(),
-          roundNumber: this.targetRoundNumber(),
+          roundNumber: creating ? 1 : this.targetRoundNumber(),
         });
         const parts = [
           result.registered.length ? `Registered ${result.registered.length}` : '',
@@ -596,10 +663,38 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
         const [matches, tournaments] = await Promise.all([this.api.matches(), this.api.tournaments()]);
         this.realtime.matches.set(matches);
         this.catalog.set(tournaments);
+        if (creating) {
+          this.targetTournamentId.set(targetId);
+          this.newTournamentName.set('');
+        }
       });
     } finally {
       this.importBusy.set(false);
     }
+  }
+
+  private async createTargetTournament(): Promise<TournamentDto> {
+    const name = this.newTournamentName().trim();
+    if (!name) {
+      throw new Error('Enter a name for the new tournament');
+    }
+    const gameType = this.newTournamentGameType();
+    const source = this.catalog().find((tournament) => tournament.id === this.sourceTournamentId());
+    const snakes =
+      gameType === GameType.SNAKES && source && isSnakesRules(source.rules) ? source.rules : null;
+    const marriage =
+      gameType === GameType.MARRIAGE && source && isMarriageRules(source.rules) ? source.rules : null;
+    const created = await this.api.createTournament(
+      name,
+      undefined,
+      gameType,
+      snakes?.levelId,
+      snakes?.layout,
+      marriage?.deckCount,
+      snakes?.winnerCap
+    );
+    this.catalog.update((rows) => [created, ...rows]);
+    return created;
   }
 
   setTournament(value: string): void {

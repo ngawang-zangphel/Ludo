@@ -35,7 +35,13 @@ import {
 import { ArenaApiService } from '../../../core/api/arena-api.service';
 import { MultiAutocompleteComponent } from '../../../shared/ui/multi-autocomplete';
 import { StatusBadgeComponent } from '../../../shared/ui/status-badge';
-import { httpErrorMessage, matchPlacements, placeLabel, readyCountLabel } from '../../../shared/format';
+import {
+  httpErrorMessage,
+  matchPlacements,
+  matchQualifiers,
+  placeLabel,
+  readyCountLabel,
+} from '../../../shared/format';
 import { SnakesBoardComponent } from '../../game/components/snakes-board/snakes-board';
 import { SnakesLayoutEditorComponent } from '../../game/components/snakes-layout-editor/snakes-layout-editor';
 import { SnakesPresetPickerComponent } from '../../game/components/snakes-preset-picker/snakes-preset-picker';
@@ -216,6 +222,59 @@ import { SnakesPresetPickerComponent } from '../../game/components/snakes-preset
               </div>
             </div>
           }
+          <div class="mt-5 border-t border-arena-line/70 pt-4">
+            <p class="text-xs uppercase tracking-[0.25em] text-arena-gold/80">Seed players</p>
+            <p class="mt-1 text-sm text-arena-mist/60">
+              Optional. Pull finishers from another tournament when this one is created.
+            </p>
+            <label class="mt-3 block">
+              <span class="text-xs uppercase tracking-[0.25em] text-arena-mist/50">From tournament</span>
+              <select
+                class="field mt-2 w-full"
+                name="seedTournamentId"
+                [ngModel]="seedTournamentId()"
+                (ngModelChange)="setSeedTournament($event)"
+              >
+                <option value="">None — add players later</option>
+                @for (item of tournaments(); track item.id) {
+                  <option [value]="item.id">{{ item.name }}</option>
+                }
+              </select>
+            </label>
+            @if (seedTournamentId()) {
+              <label class="mt-3 block">
+                <span class="text-xs uppercase tracking-[0.25em] text-arena-mist/50">Places</span>
+                <select
+                  class="field mt-2 w-full"
+                  name="seedPlaceCap"
+                  [ngModel]="seedPlaceCap()"
+                  (ngModelChange)="seedPlaceCap.set(+$event)"
+                >
+                  <option [ngValue]="1">1st only</option>
+                  <option [ngValue]="2">1st–2nd</option>
+                  <option [ngValue]="3">1st–3rd</option>
+                  <option [ngValue]="4">1st–4th</option>
+                </select>
+              </label>
+              <label class="mt-3 flex items-center gap-2 text-sm text-arena-mist/80">
+                <input type="checkbox" [(ngModel)]="seedSeat" name="seedSeat" />
+                Create tables after creating the tournament
+              </label>
+              @if (seedPreview().length) {
+                <div class="mt-3 flex flex-wrap gap-2">
+                  @for (player of seedPreview(); track player.userId) {
+                    <span class="inline-flex items-center gap-2 rounded-full border border-arena-line px-3 py-1 text-xs">
+                      <span class="text-arena-gold">{{ placeLabel(player.place) }}</span>
+                      <span>{{ player.name }}</span>
+                    </span>
+                  }
+                </div>
+                <p class="mt-2 text-xs text-arena-mist/50">{{ seedPreview().length }} players will be added</p>
+              } @else {
+                <p class="mt-3 text-sm text-arena-mist/60">No completed finishers in that tournament yet.</p>
+              }
+            }
+          </div>
           <button
             class="mt-3 rounded-full bg-arena-gold px-4 py-2 text-sm font-semibold text-arena-ink"
             type="submit"
@@ -878,6 +937,25 @@ export class AdminTournamentsPage implements OnInit {
   );
 
   readonly leftoverCount = computed(() => (this.freeParticipants().length === 1 ? 1 : 0));
+  readonly seedTournamentId = signal('');
+  readonly seedPlaceCap = signal(1);
+  readonly seedMatches = signal<MatchSummaryDto[]>([]);
+  seedSeat = true;
+  readonly seedPreview = computed(() => {
+    const cap = this.seedPlaceCap();
+    const best = new Map<string, { userId: string; name: string; place: number }>();
+    for (const match of this.seedMatches()) {
+      for (const row of matchQualifiers(match, cap)) {
+        const current = best.get(row.userId);
+        if (!current || row.place < current.place) {
+          best.set(row.userId, row);
+        }
+      }
+    }
+    return [...best.values()].sort(
+      (left, right) => left.place - right.place || left.name.localeCompare(right.name)
+    );
+  });
 
   readonly liveTableCount = computed(
     () =>
@@ -1139,6 +1217,17 @@ export class AdminTournamentsPage implements OnInit {
         this.tournamentGameType === GameType.MARRIAGE ? this.marriageDeckCount : undefined,
         this.tournamentGameType === GameType.SNAKES ? this.snakesWinnerCap : undefined
       );
+      const seedIds = this.seedPreview().map((player) => player.userId);
+      if (seedIds.length) {
+        const imported = await this.api.importPlayers(created.id, {
+          userIds: seedIds,
+          seat: this.seedSeat,
+          roundNumber: 1,
+        });
+        if (imported.failed.length) {
+          throw new Error(imported.failed.map((row) => row.reason).join(' · '));
+        }
+      }
       this.tournamentName = '';
       this.tournamentGameType = GameType.LUDO;
       this.marriageDeckCount = 3;
@@ -1146,9 +1235,39 @@ export class AdminTournamentsPage implements OnInit {
       this.snakesWinnerCap = 4;
       this.selectedBoardId = '';
       this.customLayout = cloneSnakesLayout(resolveSnakesRules().layout);
+      this.seedTournamentId.set('');
+      this.seedMatches.set([]);
+      this.seedPlaceCap.set(1);
       await this.refresh();
       await this.select(created);
     });
+  }
+
+  async setSeedTournament(id: string): Promise<void> {
+    this.seedTournamentId.set(id);
+    if (!id) {
+      this.seedMatches.set([]);
+      return;
+    }
+    const source = this.tournaments().find((tournament) => tournament.id === id);
+    if (source) {
+      this.tournamentGameType = source.gameType;
+      if (isSnakesRules(source.rules)) {
+        this.snakesLevelId = source.rules.levelId;
+        this.snakesWinnerCap = source.rules.winnerCap;
+        this.customLayout = cloneSnakesLayout(source.rules.layout);
+        this.selectedBoardId = '';
+      }
+      if (isMarriageRules(source.rules)) {
+        this.marriageDeckCount = source.rules.deckCount;
+      }
+    }
+    try {
+      this.seedMatches.set(await this.api.matches({ tournamentId: id }));
+    } catch (error) {
+      this.error.set(httpErrorMessage(error));
+      this.seedMatches.set([]);
+    }
   }
 
   async registerSelected(): Promise<void> {
