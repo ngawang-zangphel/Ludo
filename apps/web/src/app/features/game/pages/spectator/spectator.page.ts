@@ -10,6 +10,7 @@ import {
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   GameType,
+  MAX_CONSECUTIVE_AUTO_TURNS,
   MatchDetailDto,
   MatchStatus,
   isMarriageState,
@@ -144,6 +145,9 @@ import { readSnakesView3d, writeSnakesView3d } from '../../models/snakes-view';
                     {{ player.ready ? 'Ready' : 'Waiting' }}
                   </span>
                 }
+                @if (player.consecutiveAutoTurns > 0 && !player.eliminated) {
+                  <span class="text-arena-gold">Auto {{ player.consecutiveAutoTurns }}/{{ maxAutoTurns }}</span>
+                }
                 @if (canRemove() && !player.eliminated) {
                   <button
                     type="button"
@@ -228,7 +232,11 @@ export class SpectatorPage implements OnInit, OnDestroy {
   readonly detail = signal<MatchDetailDto | null>(null);
   readonly neighbors = signal<MatchNeighbors | null>(null);
   readonly error = signal<string | null>(null);
-  readonly view3d = signal(readSnakesView3d());
+  readonly localView3d = signal(readSnakesView3d());
+  readonly maxAutoTurns = MAX_CONSECUTIVE_AUTO_TURNS;
+  readonly view3d = computed(() =>
+    this.onBroadcast() ? this.adminRt.broadcastView3d() : this.localView3d()
+  );
 
   asMarriage(state: unknown): MarriageGameState | null {
     return state && typeof state === 'object' && isMarriageState(state as never)
@@ -263,12 +271,14 @@ export class SpectatorPage implements OnInit, OnDestroy {
     const roster = this.game.roster();
     const state = this.game.state();
     const source = roster.length ? roster : (this.detail()?.players ?? []);
-    return source.map((player) => ({
-      ...player,
-      eliminated:
-        player.eliminated === true ||
-        state?.players.find((entry) => entry.id === player.userId)?.eliminated === true,
-    }));
+    return source.map((player) => {
+      const seated = state?.players.find((entry) => entry.id === player.userId);
+      return {
+        ...player,
+        eliminated: player.eliminated === true || seated?.eliminated === true,
+        consecutiveAutoTurns: seated?.consecutiveAutoTurns ?? player.consecutiveAutoTurns ?? 0,
+      };
+    });
   });
 
   readonly canRemove = computed(() => {
@@ -290,10 +300,22 @@ export class SpectatorPage implements OnInit, OnDestroy {
     this.game.detach();
   }
 
-  toggleView3d(): void {
+  async toggleView3d(): Promise<void> {
     const next = !this.view3d();
-    this.view3d.set(next);
     writeSnakesView3d(next);
+    this.localView3d.set(next);
+    if (!this.onBroadcast()) {
+      return;
+    }
+    const previous = this.adminRt.broadcastView3d();
+    this.adminRt.broadcastView3d.set(next);
+    try {
+      const result = await this.api.setBroadcastView(next);
+      this.adminRt.broadcastView3d.set(result.view3d);
+    } catch (error) {
+      this.adminRt.broadcastView3d.set(previous);
+      this.error.set(httpErrorMessage(error));
+    }
   }
 
   async broadcast(matchId: string): Promise<void> {
@@ -436,6 +458,7 @@ export class SpectatorPage implements OnInit, OnDestroy {
       this.detail.set(detail);
       this.neighbors.set(neighbors);
       this.adminRt.broadcastMatchId.set(broadcast.matchId);
+      this.adminRt.broadcastView3d.set(broadcast.view3d);
       this.game.attach(matchId, 'spectator');
       this.game.seed(detail.gameState);
       this.game.seedRoster(detail.players);

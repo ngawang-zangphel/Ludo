@@ -36,6 +36,7 @@ import {
   applyMove,
   applySnakesDiceRoll,
   applySnakesMove,
+  consecutiveAutoTurnsOf,
   createMarriageMatchState,
   createMatchState,
   createSnakesMatchState,
@@ -53,7 +54,9 @@ import {
   removePlayerFromMatch,
   reorderMarriageHand,
   sanitizeGameStateForViewer,
+  shouldRemoveAfterAutoTurns,
   showMarriage,
+  withConsecutiveAutoTurns,
 } from '@ludo-game/game-engine';
 import { Match, MatchDocument, MatchPlayer } from './schemas/match.schema';
 import { MatchResult, MatchResultDocument } from './schemas/match-result.schema';
@@ -636,34 +639,72 @@ export class MatchesService implements OnModuleInit {
     }
   }
 
-  async rollDice(matchId: string, userId: string) {
+  async rollDice(matchId: string, userId: string, options?: { auto?: boolean }) {
     return this.enqueue(matchId, async () => {
       const match = await this.state.loadMatch(matchId);
       this.assertPlayer(match, userId);
       if (!match.gameState || match.status !== MatchStatus.LIVE) {
         throw new BadRequestException('Match is not live');
       }
+      const isAuto = options?.auto === true || this.isAutoDeadline(match.gameState);
       if (isSnakesState(match.gameState)) {
-        return this.rollSnakesUnlocked(matchId, userId, match.gameState);
+        return this.rollSnakesUnlocked(matchId, userId, match.gameState, isAuto);
       }
       if (!isLudoState(match.gameState)) {
         throw new BadRequestException('Unknown game type');
       }
       const result = applyDiceRoll(match.gameState, userId);
-      const saved = await this.state.updateMatchState(matchId, result.state);
+      let state = withConsecutiveAutoTurns(result.state, userId, isAuto);
+      let saved = await this.state.updateMatchState(matchId, state);
       await this.recordEngineEvents(saved, result.events, userId);
-      logEvent('Dice rolled', { matchId, userId, value: result.state.dice.value ?? 0 });
+      logEvent('Dice rolled', { matchId, userId, value: state.dice.value ?? 0, auto: isAuto });
       this.emitLive(matchId, 'dice-rolled', {
         matchId,
         playerId: userId,
-        value: result.state.dice.value ?? 0,
+        value: state.dice.value ?? 0,
         validPieceIds: result.validPieceIds,
-        state: result.state,
+        state,
       });
-      this.emitLive(matchId, 'match-state-updated', { matchId, state: result.state });
-      this.scheduleAutoRoll(matchId, result.state);
+      this.emitLive(matchId, 'match-state-updated', { matchId, state });
+
+      const autoPieceId = isAuto ? result.validPieceIds[0] : undefined;
+      if (autoPieceId && isLudoState(state) && state.turnPhase === TurnPhase.WAITING_FOR_MOVE) {
+        const moved = applyMove(state, { playerId: userId, pieceId: autoPieceId });
+        state = moved.state;
+        const extra: Partial<Match> = {};
+        if (state.status === MatchStatus.COMPLETED) {
+          extra.finishedAt = new Date();
+          extra.winnerIds = state.rankings.map((id) => new Types.ObjectId(id));
+        }
+        saved = await this.state.updateMatchState(matchId, state, extra);
+        await this.recordEngineEvents(saved, moved.events, userId);
+        if (state.status === MatchStatus.COMPLETED) {
+          await this.completeMatch(saved, state);
+        }
+        logEvent('Piece moved', { matchId, userId, pieceId: autoPieceId, auto: true });
+        this.emitLive(matchId, 'piece-moved', {
+          matchId,
+          playerId: userId,
+          pieceId: autoPieceId,
+          state,
+          events: moved.events,
+          animation: moved.animation,
+        });
+        this.emitLive(matchId, 'match-state-updated', { matchId, state });
+        if (state.status === MatchStatus.COMPLETED) {
+          this.emitLive(matchId, 'match-finished', {
+            matchId,
+            rankings: state.rankings,
+            state,
+          });
+          logEvent('Match completed', { matchId, winnerId: state.rankings[0] ?? '' });
+        }
+      }
+
+      state = await this.maybeRemoveIdlePlayer(matchId, userId, state, isAuto);
+      this.scheduleAutoRoll(matchId, state);
       await this.publishAdmin();
-      return result;
+      return { ...result, state, validPieceIds: state.validPieceIds };
     });
   }
 
@@ -1282,7 +1323,7 @@ export class MatchesService implements OnModuleInit {
     const run = () => {
       this.autoRollTimers.delete(matchId);
       // Auto-roll for whoever's turn it is — connected status does not matter.
-      void this.rollDice(matchId, playerId).catch(() => undefined);
+      void this.rollDice(matchId, playerId, { auto: true }).catch(() => undefined);
     };
     if (delay <= 0) {
       run();
@@ -1477,60 +1518,118 @@ export class MatchesService implements OnModuleInit {
   private async rollSnakesUnlocked(
     matchId: string,
     userId: string,
-    current: SnakesGameState
+    current: SnakesGameState,
+    isAuto: boolean
   ) {
     const rolled = applySnakesDiceRoll(current, userId);
-    let saved = await this.state.updateMatchState(matchId, rolled.state);
+    let state = withConsecutiveAutoTurns(rolled.state, userId, isAuto);
+    let saved = await this.state.updateMatchState(matchId, state);
     await this.recordEngineEvents(saved, rolled.events, userId);
-    logEvent('Dice rolled', { matchId, userId, value: rolled.state.dice.value ?? 0 });
+    logEvent('Dice rolled', { matchId, userId, value: state.dice.value ?? 0, auto: isAuto });
     this.emitLive(matchId, 'dice-rolled', {
       matchId,
       playerId: userId,
-      value: rolled.state.dice.value ?? 0,
+      value: state.dice.value ?? 0,
       validPieceIds: rolled.validPieceIds,
-      state: rolled.state,
+      state,
     });
-    this.emitLive(matchId, 'match-state-updated', { matchId, state: rolled.state });
+    this.emitLive(matchId, 'match-state-updated', { matchId, state });
 
     const tokenId = rolled.validPieceIds[0];
     if (!tokenId) {
-      this.scheduleAutoRoll(matchId, rolled.state);
+      state = await this.maybeRemoveIdlePlayer(matchId, userId, state, isAuto);
+      this.scheduleAutoRoll(matchId, state);
       await this.publishAdmin();
-      return rolled;
+      return { ...rolled, state, validPieceIds: state.validPieceIds };
     }
 
-    const moved = applySnakesMove(rolled.state, { playerId: userId, pieceId: tokenId });
-    const extra: Partial<Match> = {};
-    if (moved.state.status === MatchStatus.COMPLETED) {
-      extra.finishedAt = new Date();
-      extra.winnerIds = moved.state.rankings.map((id) => new Types.ObjectId(id));
+    if (!isSnakesState(state)) {
+      return { ...rolled, state, validPieceIds: rolled.validPieceIds };
     }
-    saved = await this.state.updateMatchState(matchId, moved.state, extra);
+    const moved = applySnakesMove(state, { playerId: userId, pieceId: tokenId });
+    state = moved.state;
+    const extra: Partial<Match> = {};
+    if (state.status === MatchStatus.COMPLETED) {
+      extra.finishedAt = new Date();
+      extra.winnerIds = state.rankings.map((id) => new Types.ObjectId(id));
+    }
+    saved = await this.state.updateMatchState(matchId, state, extra);
     await this.recordEngineEvents(saved, moved.events, userId);
-    if (moved.state.status === MatchStatus.COMPLETED) {
-      await this.completeMatch(saved, moved.state);
+    if (state.status === MatchStatus.COMPLETED) {
+      await this.completeMatch(saved, state);
     }
     logEvent('Piece moved', { matchId, userId, pieceId: tokenId });
     this.emitLive(matchId, 'piece-moved', {
       matchId,
       playerId: userId,
       pieceId: tokenId,
-      state: moved.state,
+      state,
       events: moved.events,
       animation: moved.animation,
     });
-    this.emitLive(matchId, 'match-state-updated', { matchId, state: moved.state });
-    if (moved.state.status === MatchStatus.COMPLETED) {
+    this.emitLive(matchId, 'match-state-updated', { matchId, state });
+    if (state.status === MatchStatus.COMPLETED) {
       this.emitLive(matchId, 'match-finished', {
         matchId,
-        rankings: moved.state.rankings,
-        state: moved.state,
+        rankings: state.rankings,
+        state,
       });
-      logEvent('Match completed', { matchId, winnerId: moved.state.rankings[0] ?? '' });
+      logEvent('Match completed', { matchId, winnerId: state.rankings[0] ?? '' });
     }
-    this.scheduleAutoRoll(matchId, moved.state);
+    state = await this.maybeRemoveIdlePlayer(matchId, userId, state, isAuto);
+    this.scheduleAutoRoll(matchId, state);
     await this.publishAdmin();
-    return moved;
+    return { ...moved, state };
+  }
+
+  private isAutoDeadline(state: GameState): boolean {
+    if (!state.rollDeadlineAt) {
+      return false;
+    }
+    const deadline = Date.parse(state.rollDeadlineAt);
+    return Number.isFinite(deadline) && Date.now() >= deadline - 250;
+  }
+
+  private async maybeRemoveIdlePlayer<T extends GameState>(
+    matchId: string,
+    userId: string,
+    state: T,
+    isAuto: boolean
+  ): Promise<T> {
+    if (!isAuto || !shouldRemoveAfterAutoTurns(state, userId)) {
+      return state;
+    }
+    let result;
+    try {
+      result = removePlayerFromMatch(state, userId);
+    } catch {
+      return state;
+    }
+    const extra: Partial<Match> = {};
+    if (result.state.status === MatchStatus.COMPLETED) {
+      extra.finishedAt = new Date();
+      extra.winnerIds = result.state.rankings.map((id) => new Types.ObjectId(id));
+    }
+    const saved = await this.state.updateMatchState(matchId, result.state, extra);
+    await this.recordEngineEvents(saved, result.events, userId);
+    if (result.state.status === MatchStatus.COMPLETED) {
+      await this.completeMatch(saved, result.state);
+    }
+    this.emitLive(matchId, 'match-state-updated', { matchId, state: result.state });
+    if (result.state.status === MatchStatus.COMPLETED) {
+      this.emitLive(matchId, 'match-finished', {
+        matchId,
+        rankings: result.state.rankings,
+        state: result.state,
+      });
+      logEvent('Match completed', { matchId, winnerId: result.state.rankings[0] ?? '' });
+    }
+    logEvent('Player auto-removed after idle turns', {
+      matchId,
+      userId,
+      consecutiveAutoTurns: consecutiveAutoTurnsOf(state, userId),
+    });
+    return result.state as T;
   }
 
   private async tournamentNames(ids: Types.ObjectId[]): Promise<Map<string, string>> {

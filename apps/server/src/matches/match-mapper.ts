@@ -67,6 +67,7 @@ export function toPlayerDto(player: MatchPlayer, gameState?: GameState | null): 
     color: player.color,
     ready: Boolean(player.ready),
     eliminated: seated?.eliminated === true,
+    consecutiveAutoTurns: seated?.consecutiveAutoTurns ?? 0,
   };
 }
 

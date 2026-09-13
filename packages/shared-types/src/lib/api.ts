@@ -87,6 +87,7 @@ export interface MatchPlayerDto {
   color: string;
   ready: boolean;
   eliminated?: boolean;
+  consecutiveAutoTurns?: number;
 }
 
 export interface MatchSummaryDto {
@@ -144,6 +145,7 @@ export interface MatchResultDto {
 export interface BroadcastStateDto {
   matchId: string | null;
   match: MatchDetailDto | null;
+  view3d: boolean;
 }
 
 export interface MatchListPayload {

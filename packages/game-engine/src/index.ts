@@ -52,6 +52,11 @@ export {
 export { applyDiceRoll } from './lib/apply-dice-roll';
 export { applyMove, movePiece, removeLudoPlayer } from './lib/apply-move';
 export { removePlayerFromMatch } from './lib/remove-player';
+export {
+  withConsecutiveAutoTurns,
+  consecutiveAutoTurnsOf,
+  shouldRemoveAfterAutoTurns,
+} from './lib/auto-turns';
 
 export { createSnakesMatchState, createLocalSnakesDemoMatch, snakesTokenId } from './lib/snakes/create-match';
 export { applySnakesDiceRoll } from './lib/snakes/apply-dice-roll';

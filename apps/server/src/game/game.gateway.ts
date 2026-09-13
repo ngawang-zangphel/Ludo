@@ -315,6 +315,7 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       matches,
       broadcastMatchId: this.broadcast.currentMatchId(),
     });
+    client.emit('broadcast-view-changed', { view3d: this.broadcast.currentView3d() });
     client.emit('presence-updated', { onlineUserIds: this.presence.ids() });
   }
 
@@ -322,7 +323,9 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   async joinBroadcast(@ConnectedSocket() client: ArenaSocket): Promise<void> {
     client.join(BROADCAST_ROOM);
     const matchId = this.broadcast.currentMatchId();
-    client.emit('broadcast-match-changed', { matchId });
+    const view3d = this.broadcast.currentView3d();
+    client.emit('broadcast-match-changed', { matchId, view3d });
+    client.emit('broadcast-view-changed', { view3d });
     if (matchId) {
       const detail = await this.matches.getDetail(matchId, null, { revealAll: true });
       if (detail.gameState) {

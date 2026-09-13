@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import {
   BoardCoordinate,
   BroadcastMatchChangedPayload,
+  BroadcastViewChangedPayload,
   DiceRolledPayload,
   GameState,
   isLudoState,
@@ -72,6 +73,7 @@ export class GameSocketService {
   private maalEnsureRequestedFor: string | null = null;
 
   readonly matchId = signal<string | null>(null);
+  readonly broadcastView3d = signal(true);
   readonly state = signal<GameState | null>(null);
   readonly diceUi = signal<DiceUiState>('WAITING');
   readonly animating = signal(false);
@@ -284,9 +286,17 @@ export class GameSocketService {
         return;
       }
       this.matchId.set(payload.matchId);
+      if (payload.view3d !== undefined) {
+        this.broadcastView3d.set(payload.view3d);
+      }
       if (!payload.matchId) {
         this.state.set(null);
         this.status.set(null);
+      }
+    });
+    this.listen('broadcast-view-changed', (payload: BroadcastViewChangedPayload) => {
+      if (this.mode === 'broadcast') {
+        this.broadcastView3d.set(payload.view3d);
       }
     });
 

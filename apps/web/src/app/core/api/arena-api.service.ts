@@ -191,6 +191,10 @@ export class ArenaApiService {
     return firstValueFrom(this.http.get<BroadcastStateDto>('/api/broadcast'));
   }
 
+  setBroadcastView(view3d: boolean): Promise<{ view3d: boolean }> {
+    return firstValueFrom(this.http.patch<{ view3d: boolean }>('/api/broadcast/view', { view3d }));
+  }
+
   tournaments(): Promise<TournamentDto[]> {
     return firstValueFrom(this.http.get<TournamentDto[]>('/api/tournaments'));
   }

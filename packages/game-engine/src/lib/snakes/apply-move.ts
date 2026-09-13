@@ -164,7 +164,10 @@ export function removeSnakesPlayer(
   };
   events.push({ type: GameEventType.PLAYER_REMOVED, playerId });
 
-  if (checkSnakesMatchFinished(next)) {
+  const remaining = next.players.filter(
+    (player) => player.eliminated !== true && player.finishedPosition === undefined
+  );
+  if (remaining.length <= 1 || checkSnakesMatchFinished(next)) {
     next = clearRollWindow(completeSnakesMatch(next, events));
   } else if (next.currentPlayerId === playerId) {
     next = openRollWindow(passSnakesTurn(next, playerId, events), now);

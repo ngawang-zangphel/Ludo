@@ -27,6 +27,8 @@ export interface LudoPlayer {
   connected: boolean;
   finishedPosition?: number;
   eliminated?: boolean;
+  /** Consecutive idle auto-rolls. Reset when the player rolls themselves. */
+  consecutiveAutoTurns?: number;
 }
 
 export interface SnakesPlayer {
@@ -40,6 +42,7 @@ export interface SnakesPlayer {
   connected: boolean;
   finishedPosition?: number;
   eliminated?: boolean;
+  consecutiveAutoTurns?: number;
 }
 
 interface GameStateBase {
@@ -104,6 +107,7 @@ export interface MarriagePlayer {
   connected: boolean;
   finishedPosition?: number;
   eliminated?: boolean;
+  consecutiveAutoTurns?: number;
 }
 
 export interface MarriageGameState extends GameStateBase {

@@ -165,6 +165,11 @@ export interface MatchErrorPayload {
 
 export interface BroadcastMatchChangedPayload {
   matchId: string | null;
+  view3d?: boolean;
+}
+
+export interface BroadcastViewChangedPayload {
+  view3d: boolean;
 }
 
 export interface PresenceUpdatedPayload {
@@ -214,6 +219,7 @@ export interface ServerToClientEvents {
   'match-finished': (payload: MatchFinishedPayload) => void;
   'match-error': (payload: MatchErrorPayload) => void;
   'broadcast-match-changed': (payload: BroadcastMatchChangedPayload) => void;
+  'broadcast-view-changed': (payload: BroadcastViewChangedPayload) => void;
   'matches-updated': (payload: MatchListPayload) => void;
   'presence-updated': (payload: PresenceUpdatedPayload) => void;
 }

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { isMarriageState, isSnakesState, MarriageGameState, MatchStatus } from '@ludo-game/shared-types';
 import { GameSocketService } from '../../services/game-socket.service';
@@ -8,8 +8,7 @@ import { MarriageTableComponent } from '../../components/marriage-table/marriage
 import { MatchStartOverlayComponent } from '../../components/match-start-overlay/match-start-overlay';
 import { FinishCelebrationComponent } from '../../components/finish-celebration/finish-celebration';
 import { AuthService } from '../../../../core/auth/auth.service';
-import { placeLabel } from '../../../../shared/format';
-import { readSnakesView3d } from '../../models/snakes-view';
+import { httpErrorMessage, placeLabel } from '../../../../shared/format';
 
 @Component({
   selector: 'ludo-broadcast-page',
@@ -29,9 +28,25 @@ import { readSnakesView3d } from '../../models/snakes-view';
         [countdown]="game.startCountdown()"
         [dealing]="!!game.marriageDeal()"
       />
-      <div class="mx-auto mb-6 max-w-7xl text-center">
-        <p class="text-xs uppercase tracking-[0.4em] text-arena-gold">Arena · Live broadcast</p>
-        <h1 class="mt-2 font-display text-4xl font-bold text-white md:text-5xl">Projector</h1>
+      <div class="mx-auto mb-4 flex max-w-7xl flex-col items-center gap-3 text-center sm:mb-6">
+        <div>
+          <p class="text-xs uppercase tracking-[0.4em] text-arena-gold">Arena · Live broadcast</p>
+          <h1 class="mt-2 font-display text-3xl font-bold text-white sm:text-4xl md:text-5xl">Projector</h1>
+        </div>
+        @if (auth.isAdmin() && isSnakes(game.state())) {
+          <button
+            type="button"
+            class="rounded-full border border-arena-gold px-4 py-1.5 text-sm text-arena-gold"
+            [class.bg-arena-gold]="view3d()"
+            [class.text-arena-ink]="view3d()"
+            (click)="toggleView3d()"
+          >
+            {{ view3d() ? '3D view' : '2D view' }}
+          </button>
+        }
+        @if (error()) {
+          <p class="text-sm text-piece-red">{{ error() }}</p>
+        }
       </div>
 
       @if (game.state(); as state) {
@@ -57,7 +72,7 @@ import { readSnakesView3d } from '../../models/snakes-view';
             [diceUi]="game.diceUi()"
             [canRoll]="false"
             [lastEvent]="game.tableLastEvent()"
-            [view3d]="isSnakes(state) && view3d"
+            [view3d]="isSnakes(state) && view3d()"
           />
         }
       } @else {
@@ -99,7 +114,8 @@ export class BroadcastPage implements OnInit, OnDestroy {
   readonly message = signal('Waiting for an admin to select a match.');
   readonly MatchStatus = MatchStatus;
   readonly placeLabel = placeLabel;
-  readonly view3d = readSnakesView3d();
+  readonly view3d = computed(() => this.game.broadcastView3d());
+  readonly error = signal<string | null>(null);
 
   isSnakes(state: unknown): boolean {
     return !!state && typeof state === 'object' && isSnakesState(state as never);
@@ -111,9 +127,19 @@ export class BroadcastPage implements OnInit, OnDestroy {
       : null;
   }
 
+  async toggleView3d(): Promise<void> {
+    try {
+      const result = await this.api.setBroadcastView(!this.view3d());
+      this.game.broadcastView3d.set(result.view3d);
+    } catch (error) {
+      this.error.set(httpErrorMessage(error));
+    }
+  }
+
   async ngOnInit(): Promise<void> {
     try {
       const current = await this.api.currentBroadcast();
+      this.game.broadcastView3d.set(current.view3d);
       this.game.attach(current.matchId, 'broadcast');
       this.game.seed(current.match?.gameState ?? null);
       if (!current.matchId) {
