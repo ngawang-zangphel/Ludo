@@ -90,17 +90,29 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     @ConnectedSocket() client: ArenaSocket,
     @MessageBody() payload: JoinMatchPayload
   ): Promise<void> {
-    const user = this.requireUser(client);
-    const detail = await this.matches.getDetail(payload.matchId, user.id, {
-      revealAll: user.role === UserRole.ADMIN,
+    const user = client.data.user;
+    const isAdmin = user?.role === UserRole.ADMIN;
+    let detail = await this.matches.getDetail(payload.matchId, user?.id ?? null, {
+      revealAll: isAdmin,
     });
-    const isPlayer = detail.players.some((player) => player.userId === user.id);
+    const isPlayer = !!user && detail.players.some((player) => player.userId === user.id);
+    if (!isPlayer && !isAdmin && !this.broadcast.canSpectate(payload.matchId)) {
+      client.emit('match-error', {
+        matchId: payload.matchId,
+        code: 'SPECTATOR_LOCKED',
+        message: 'Spectators can only watch the live broadcast',
+      });
+      return;
+    }
+    if (!isPlayer && !isAdmin) {
+      detail = await this.matches.getDetail(payload.matchId, null, { revealAll: true });
+    }
     if (client.data.matchId && client.data.matchId !== payload.matchId) {
       client.leave(matchRoom(client.data.matchId));
     }
     client.join(matchRoom(payload.matchId));
     client.data.matchId = payload.matchId;
-    if (isPlayer) {
+    if (isPlayer && user) {
       await this.matches.setConnected(payload.matchId, user.id, true);
     }
     if (detail.gameState) {
@@ -113,12 +125,12 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     @ConnectedSocket() client: ArenaSocket,
     @MessageBody() payload: JoinMatchPayload
   ): Promise<void> {
-    const user = this.requireUser(client);
+    const user = client.data.user;
     client.leave(matchRoom(payload.matchId));
     if (client.data.matchId === payload.matchId) {
       client.data.matchId = undefined;
     }
-    if (payload.matchId) {
+    if (user && payload.matchId) {
       await this.matches.setConnected(payload.matchId, user.id, false);
     }
   }
@@ -316,20 +328,20 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       broadcastMatchId: this.broadcast.currentMatchId(),
     });
     client.emit('broadcast-view-changed', { view3d: this.broadcast.currentView3d() });
+    client.emit('broadcast-match-changed', this.broadcast.settingsPayload());
     client.emit('presence-updated', { onlineUserIds: this.presence.ids() });
   }
 
   @SubscribeMessage('join-broadcast')
   async joinBroadcast(@ConnectedSocket() client: ArenaSocket): Promise<void> {
     client.join(BROADCAST_ROOM);
-    const matchId = this.broadcast.currentMatchId();
-    const view3d = this.broadcast.currentView3d();
-    client.emit('broadcast-match-changed', { matchId, view3d });
-    client.emit('broadcast-view-changed', { view3d });
-    if (matchId) {
-      const detail = await this.matches.getDetail(matchId, null, { revealAll: true });
+    const payload = this.broadcast.settingsPayload();
+    client.emit('broadcast-match-changed', payload);
+    client.emit('broadcast-view-changed', { view3d: payload.view3d });
+    if (payload.matchId) {
+      const detail = await this.matches.getDetail(payload.matchId, null, { revealAll: true });
       if (detail.gameState) {
-        client.emit('match-state', { matchId, state: detail.gameState });
+        client.emit('match-state', { matchId: payload.matchId, state: detail.gameState });
       }
     }
   }

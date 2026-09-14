@@ -1,6 +1,23 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
-import { isMarriageState, isSnakesState, MarriageGameState, MatchStatus } from '@ludo-game/shared-types';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnDestroy,
+  OnInit,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import {
+  BroadcastStateDto,
+  isMarriageState,
+  isSnakesState,
+  MarriageGameState,
+  MatchStatus,
+  MatchSummaryDto,
+} from '@ludo-game/shared-types';
 import { GameSocketService } from '../../services/game-socket.service';
 import { ArenaApiService } from '../../../../core/api/arena-api.service';
 import { GameTableComponent } from '../../components/game-table/game-table';
@@ -8,7 +25,7 @@ import { MarriageTableComponent } from '../../components/marriage-table/marriage
 import { MatchStartOverlayComponent } from '../../components/match-start-overlay/match-start-overlay';
 import { FinishCelebrationComponent } from '../../components/finish-celebration/finish-celebration';
 import { AuthService } from '../../../../core/auth/auth.service';
-import { httpErrorMessage, placeLabel } from '../../../../shared/format';
+import { gameTypeLabel, httpErrorMessage, placeLabel, playerNames } from '../../../../shared/format';
 
 @Component({
   selector: 'ludo-broadcast-page',
@@ -33,7 +50,26 @@ import { httpErrorMessage, placeLabel } from '../../../../shared/format';
           <p class="text-xs uppercase tracking-[0.4em] text-arena-gold">Arena · Live broadcast</p>
           <h1 class="mt-2 font-display text-3xl font-bold text-white sm:text-4xl md:text-5xl">Projector</h1>
         </div>
-        @if (auth.isAdmin() && isSnakes(game.state())) {
+        @if (!lockSpectators() && liveMatches().length) {
+          <label class="w-full max-w-lg text-left">
+            <span class="mb-1 block text-center text-[11px] uppercase tracking-wider text-arena-mist/50">
+              Choose a live match
+            </span>
+            <select
+              class="w-full rounded-full border border-arena-line bg-arena-navy px-4 py-2 text-sm text-white"
+              [value]="selectedMatchId() ?? ''"
+              (change)="pickMatch($any($event.target).value)"
+            >
+              @for (match of liveMatches(); track match.id) {
+                <option [value]="match.id">
+                  {{ match.tournamentName }} · {{ gameTypeLabel(match.gameType) }} ·
+                  {{ playerNames(match) }}
+                </option>
+              }
+            </select>
+          </label>
+        }
+        @if (auth.isAdmin() && lockSpectators() && isSnakes(game.state())) {
           <button
             type="button"
             class="rounded-full border border-arena-gold px-4 py-1.5 text-sm text-arena-gold"
@@ -109,13 +145,35 @@ import { httpErrorMessage, placeLabel } from '../../../../shared/format';
 })
 export class BroadcastPage implements OnInit, OnDestroy {
   private readonly api = inject(ArenaApiService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   readonly auth = inject(AuthService);
   readonly game = inject(GameSocketService);
   readonly message = signal('Waiting for an admin to select a match.');
   readonly MatchStatus = MatchStatus;
   readonly placeLabel = placeLabel;
-  readonly view3d = computed(() => this.game.broadcastView3d());
+  readonly gameTypeLabel = gameTypeLabel;
+  readonly playerNames = playerNames;
+  readonly liveMatches = signal<MatchSummaryDto[]>([]);
+  readonly selectedMatchId = signal<string | null>(null);
+  readonly lockSpectators = computed(() => this.game.lockSpectators());
+  readonly view3d = computed(() => (this.lockSpectators() ? this.game.broadcastView3d() : false));
   readonly error = signal<string | null>(null);
+  private poll: ReturnType<typeof setInterval> | undefined;
+  private watchingId: string | null | undefined;
+  private watchingMode: 'broadcast' | 'spectator' | null = null;
+  private appliedLock: boolean | null = null;
+  private ready = false;
+
+  constructor() {
+    effect(() => {
+      const locked = this.game.lockSpectators();
+      if (!this.ready || this.appliedLock === locked) {
+        return;
+      }
+      untracked(() => void this.syncFromServer());
+    });
+  }
 
   isSnakes(state: unknown): boolean {
     return !!state && typeof state === 'object' && isSnakesState(state as never);
@@ -136,22 +194,118 @@ export class BroadcastPage implements OnInit, OnDestroy {
     }
   }
 
-  async ngOnInit(): Promise<void> {
-    try {
-      const current = await this.api.currentBroadcast();
-      this.game.broadcastView3d.set(current.view3d);
-      this.game.attach(current.matchId, 'broadcast');
-      this.game.seed(current.match?.gameState ?? null);
-      if (!current.matchId) {
-        this.message.set('Waiting for an admin to select a match.');
-      }
-    } catch {
-      this.game.attach(null, 'broadcast');
-      this.message.set('Could not load the current broadcast. Reconnecting…');
+  pickMatch(matchId: string): void {
+    if (!matchId || this.lockSpectators()) {
+      return;
     }
+    this.selectedMatchId.set(matchId);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { match: matchId },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+    void this.syncFromServer();
+  }
+
+  async ngOnInit(): Promise<void> {
+    const fromQuery = this.route.snapshot.queryParamMap.get('match');
+    if (fromQuery) {
+      this.selectedMatchId.set(fromQuery);
+    }
+    await this.syncFromServer();
+    this.ready = true;
+    this.poll = setInterval(() => void this.syncFromServer(true), 8000);
   }
 
   ngOnDestroy(): void {
+    if (this.poll) {
+      clearInterval(this.poll);
+    }
     this.game.detach();
+  }
+
+  private async syncFromServer(silent = false): Promise<void> {
+    try {
+      const current = await this.api.currentBroadcast();
+      this.applyBroadcast(current);
+    } catch {
+      if (!silent) {
+        this.game.attach(null, 'broadcast');
+        this.message.set('Could not load the current broadcast. Reconnecting…');
+      }
+    }
+  }
+
+  private applyBroadcast(current: BroadcastStateDto): void {
+    this.appliedLock = current.lockSpectators;
+    this.game.broadcastView3d.set(current.view3d);
+    this.game.lockSpectators.set(current.lockSpectators);
+    this.liveMatches.set(current.liveMatches ?? []);
+    this.error.set(null);
+
+    if (current.lockSpectators) {
+      this.selectedMatchId.set(current.matchId);
+      this.attachOfficial(current);
+      return;
+    }
+
+    const preferred = this.selectedMatchId() ?? this.route.snapshot.queryParamMap.get('match');
+    const available = current.liveMatches ?? [];
+    const selected =
+      available.find((match) => match.id === preferred)?.id ??
+      available.find((match) => match.id === current.matchId)?.id ??
+      available[0]?.id ??
+      null;
+    this.selectedMatchId.set(selected);
+
+    if (!selected) {
+      this.watchingId = null;
+      this.watchingMode = 'spectator';
+      this.game.attach(null, 'spectator', { followBroadcast: true });
+      this.message.set('No live matches right now. Pick one when a table starts.');
+      return;
+    }
+
+    if (this.watchingId === selected && this.watchingMode === 'spectator') {
+      return;
+    }
+    void this.attachChoice(selected, current);
+  }
+
+  private attachOfficial(current: BroadcastStateDto): void {
+    if (this.watchingId === current.matchId && this.watchingMode === 'broadcast') {
+      if (!current.matchId) {
+        this.message.set('Waiting for an admin to select a match.');
+      }
+      return;
+    }
+    this.watchingId = current.matchId;
+    this.watchingMode = 'broadcast';
+    this.game.attach(current.matchId, 'broadcast');
+    this.game.seed(current.match?.gameState ?? null);
+    this.game.seedRoster(current.match?.players ?? []);
+    if (!current.matchId) {
+      this.message.set('Waiting for an admin to select a match.');
+    }
+  }
+
+  private async attachChoice(matchId: string, current: BroadcastStateDto): Promise<void> {
+    this.watchingId = matchId;
+    this.watchingMode = 'spectator';
+    try {
+      const detail =
+        matchId === current.matchId && current.match
+          ? current.match
+          : await this.api.watchBroadcastMatch(matchId);
+      this.game.attach(matchId, 'spectator', { followBroadcast: true });
+      this.game.seed(detail.gameState);
+      this.game.seedRoster(detail.players);
+    } catch (error) {
+      this.watchingId = undefined;
+      this.watchingMode = null;
+      this.error.set(httpErrorMessage(error));
+      this.message.set('Could not open that match.');
+    }
   }
 }

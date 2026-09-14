@@ -196,6 +196,16 @@ export class ArenaApiService {
     return firstValueFrom(this.http.patch<{ view3d: boolean }>('/api/broadcast/view', { view3d }));
   }
 
+  setBroadcastLock(lockSpectators: boolean): Promise<{ lockSpectators: boolean }> {
+    return firstValueFrom(
+      this.http.patch<{ lockSpectators: boolean }>('/api/broadcast/lock', { lockSpectators })
+    );
+  }
+
+  watchBroadcastMatch(matchId: string): Promise<MatchDetailDto> {
+    return firstValueFrom(this.http.get<MatchDetailDto>(`/api/broadcast/watch/${matchId}`));
+  }
+
   tournaments(): Promise<TournamentDto[]> {
     return firstValueFrom(this.http.get<TournamentDto[]>('/api/tournaments'));
   }

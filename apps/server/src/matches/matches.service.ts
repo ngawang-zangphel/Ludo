@@ -1111,10 +1111,15 @@ export class MatchesService implements OnModuleInit {
     if (filters.status) {
       query.status = filters.status;
     }
-    const matches = await this.matches.find(query).sort({ matchNumber: 1 }).exec();
-    const tournamentNames = await this.tournamentNames(matches.map((match) => match.tournamentId));
-    return matches.map((match) =>
-      toSummary(match, tournamentNames.get(toObjectIdString(match.tournamentId)) ?? 'Tournament')
+    return this.toSummaries(await this.matches.find(query).sort({ matchNumber: 1 }).exec());
+  }
+
+  async listByStatus(statuses: MatchStatus[]): Promise<MatchSummaryDto[]> {
+    if (!statuses.length) {
+      return [];
+    }
+    return this.toSummaries(
+      await this.matches.find({ status: { $in: statuses } }).sort({ matchNumber: 1 }).exec()
     );
   }
 
@@ -1138,10 +1143,7 @@ export class MatchesService implements OnModuleInit {
       .find({ 'players.userId': new Types.ObjectId(userId) })
       .sort({ updatedAt: -1 })
       .exec();
-    const tournamentNames = await this.tournamentNames(matches.map((match) => match.tournamentId));
-    return matches.map((match) =>
-      toSummary(match, tournamentNames.get(toObjectIdString(match.tournamentId)) ?? 'Tournament')
-    );
+    return this.toSummaries(matches);
   }
 
   async getResult(matchId: string): Promise<MatchResultDto> {
@@ -1630,6 +1632,13 @@ export class MatchesService implements OnModuleInit {
       consecutiveAutoTurns: consecutiveAutoTurnsOf(state, userId),
     });
     return result.state as T;
+  }
+
+  private async toSummaries(matches: MatchDocument[]): Promise<MatchSummaryDto[]> {
+    const tournamentNames = await this.tournamentNames(matches.map((match) => match.tournamentId));
+    return matches.map((match) =>
+      toSummary(match, tournamentNames.get(toObjectIdString(match.tournamentId)) ?? 'Tournament')
+    );
   }
 
   private async tournamentNames(ids: Types.ObjectId[]): Promise<Map<string, string>> {

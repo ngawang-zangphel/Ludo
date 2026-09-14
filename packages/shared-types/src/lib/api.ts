@@ -155,6 +155,10 @@ export interface BroadcastStateDto {
   matchId: string | null;
   match: MatchDetailDto | null;
   view3d: boolean;
+  /** When true, public spectators can only watch the official broadcast match. */
+  lockSpectators: boolean;
+  /** Live/paused tables, only populated when lockSpectators is false. */
+  liveMatches: MatchSummaryDto[];
 }
 
 export interface MatchListPayload {

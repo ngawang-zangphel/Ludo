@@ -51,6 +51,23 @@ type PoolSource = 'selected' | 'tournament';
           <h1 class="mt-1 font-display text-2xl font-bold text-white sm:mt-2 sm:text-3xl">Admin dashboard</h1>
         </div>
         <div class="hidden flex-wrap gap-2 sm:flex">
+          <button
+            type="button"
+            class="rounded-full border px-4 py-2 text-sm"
+            [class.border-arena-gold]="realtime.lockSpectators()"
+            [class.bg-arena-gold]="realtime.lockSpectators()"
+            [class.text-arena-ink]="realtime.lockSpectators()"
+            [class.border-arena-line]="!realtime.lockSpectators()"
+            [class.text-arena-gold]="!realtime.lockSpectators()"
+            (click)="toggleSpectatorLock()"
+            [title]="
+              realtime.lockSpectators()
+                ? 'Spectators can only watch the match on broadcast'
+                : 'Spectators can pick any live match (2D)'
+            "
+          >
+            {{ realtime.lockSpectators() ? 'Spectators: broadcast only' : 'Spectators: any live match' }}
+          </button>
           <a
             routerLink="/admin/users"
             class="rounded-full border border-arena-gold px-4 py-2 text-sm text-arena-gold"
@@ -71,6 +88,19 @@ type PoolSource = 'selected' | 'tournament';
           </a>
         </div>
       </div>
+
+      <button
+        type="button"
+        class="mt-3 w-full rounded-full border px-4 py-2 text-sm sm:hidden"
+        [class.border-arena-gold]="realtime.lockSpectators()"
+        [class.bg-arena-gold]="realtime.lockSpectators()"
+        [class.text-arena-ink]="realtime.lockSpectators()"
+        [class.border-arena-line]="!realtime.lockSpectators()"
+        [class.text-arena-gold]="!realtime.lockSpectators()"
+        (click)="toggleSpectatorLock()"
+      >
+        {{ realtime.lockSpectators() ? 'Spectators: broadcast only' : 'Spectators: any live match' }}
+      </button>
 
       <div class="mt-4 flex flex-col gap-3 sm:mt-6 sm:flex-row sm:items-center sm:gap-3">
         <label class="block min-w-0 sm:max-w-xs sm:flex-1">
@@ -566,6 +596,7 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
       this.realtime.matches.set(matches);
       this.realtime.broadcastMatchId.set(broadcast.matchId);
       this.realtime.broadcastView3d.set(broadcast.view3d);
+      this.realtime.lockSpectators.set(broadcast.lockSpectators);
       this.catalog.set(tournaments);
     } catch (error) {
       this.error.set(httpErrorMessage(error));
@@ -745,6 +776,14 @@ export class AdminDashboardPage implements OnInit, OnDestroy {
     await this.run(async () => {
       const result = await this.api.setBroadcastView(next);
       this.realtime.broadcastView3d.set(result.view3d);
+    });
+  }
+
+  async toggleSpectatorLock(): Promise<void> {
+    const next = !this.realtime.lockSpectators();
+    await this.run(async () => {
+      const result = await this.api.setBroadcastLock(next);
+      this.realtime.lockSpectators.set(result.lockSpectators);
     });
   }
 

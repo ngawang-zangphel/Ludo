@@ -166,6 +166,7 @@ export interface MatchErrorPayload {
 export interface BroadcastMatchChangedPayload {
   matchId: string | null;
   view3d?: boolean;
+  lockSpectators?: boolean;
 }
 
 export interface BroadcastViewChangedPayload {

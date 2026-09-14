@@ -459,6 +459,7 @@ export class SpectatorPage implements OnInit, OnDestroy {
       this.neighbors.set(neighbors);
       this.adminRt.broadcastMatchId.set(broadcast.matchId);
       this.adminRt.broadcastView3d.set(broadcast.view3d);
+      this.adminRt.lockSpectators.set(broadcast.lockSpectators);
       this.game.attach(matchId, 'spectator');
       this.game.seed(detail.gameState);
       this.game.seedRoster(detail.players);

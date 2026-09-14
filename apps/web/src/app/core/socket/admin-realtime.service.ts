@@ -1,5 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import {
+  BroadcastMatchChangedPayload,
   BroadcastViewChangedPayload,
   MatchListPayload,
   MatchSummaryDto,
@@ -14,10 +15,12 @@ export class AdminRealtimeService {
   private matchesHandler: ServerToClientEvents['matches-updated'] | null = null;
   private presenceHandler: ServerToClientEvents['presence-updated'] | null = null;
   private viewHandler: ServerToClientEvents['broadcast-view-changed'] | null = null;
+  private broadcastHandler: ServerToClientEvents['broadcast-match-changed'] | null = null;
 
   readonly matches = signal<MatchSummaryDto[]>([]);
   readonly broadcastMatchId = signal<string | null>(null);
-  readonly broadcastView3d = signal(true);
+  readonly broadcastView3d = signal(false);
+  readonly lockSpectators = signal(true);
   readonly onlineUserIds = signal<string[]>([]);
 
   subscribe(): void {
@@ -36,6 +39,18 @@ export class AdminRealtimeService {
         this.broadcastView3d.set(payload.view3d);
       };
       socket.on('broadcast-view-changed', this.viewHandler);
+    }
+    if (!this.broadcastHandler) {
+      this.broadcastHandler = (payload: BroadcastMatchChangedPayload) => {
+        this.broadcastMatchId.set(payload.matchId);
+        if (payload.view3d !== undefined) {
+          this.broadcastView3d.set(payload.view3d);
+        }
+        if (payload.lockSpectators !== undefined) {
+          this.lockSpectators.set(payload.lockSpectators);
+        }
+      };
+      socket.on('broadcast-match-changed', this.broadcastHandler);
     }
     socket.emit('admin-subscribe');
   }
@@ -59,6 +74,10 @@ export class AdminRealtimeService {
     if (this.viewHandler) {
       this.sockets.client.off('broadcast-view-changed', this.viewHandler);
       this.viewHandler = null;
+    }
+    if (this.broadcastHandler) {
+      this.sockets.client.off('broadcast-match-changed', this.broadcastHandler);
+      this.broadcastHandler = null;
     }
   }
 

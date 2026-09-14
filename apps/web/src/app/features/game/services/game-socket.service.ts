@@ -69,11 +69,13 @@ export class GameSocketService {
   private readonly auth = inject(AuthService);
   private unsubs: Array<() => void> = [];
   private mode: GameAttachMode = 'player';
+  private joinedBroadcastRoom = false;
   private introGeneration = 0;
   private maalEnsureRequestedFor: string | null = null;
 
   readonly matchId = signal<string | null>(null);
-  readonly broadcastView3d = signal(true);
+  readonly broadcastView3d = signal(false);
+  readonly lockSpectators = signal(true);
   readonly state = signal<GameState | null>(null);
   readonly diceUi = signal<DiceUiState>('WAITING');
   readonly animating = signal(false);
@@ -198,7 +200,11 @@ export class GameSocketService {
 
   readonly tableLastEvent = computed(() => this.hudHold()?.lastEvent ?? this.lastEvent());
 
-  attach(matchId: string | null, mode: GameAttachMode = 'player'): void {
+  attach(
+    matchId: string | null,
+    mode: GameAttachMode = 'player',
+    options?: { followBroadcast?: boolean }
+  ): void {
     this.detach();
     this.mode = mode;
     this.matchId.set(matchId);
@@ -282,29 +288,37 @@ export class GameSocketService {
       }
     });
     this.listen('broadcast-match-changed', (payload: BroadcastMatchChangedPayload) => {
+      if (payload.lockSpectators !== undefined) {
+        this.lockSpectators.set(payload.lockSpectators);
+      }
+      if (payload.view3d !== undefined) {
+        this.broadcastView3d.set(payload.view3d);
+      }
       if (this.mode !== 'broadcast') {
         return;
       }
       this.matchId.set(payload.matchId);
-      if (payload.view3d !== undefined) {
-        this.broadcastView3d.set(payload.view3d);
-      }
       if (!payload.matchId) {
         this.state.set(null);
         this.status.set(null);
       }
     });
     this.listen('broadcast-view-changed', (payload: BroadcastViewChangedPayload) => {
-      if (this.mode === 'broadcast') {
+      if (this.mode === 'broadcast' || this.joinedBroadcastRoom) {
         this.broadcastView3d.set(payload.view3d);
       }
     });
 
     if (mode === 'broadcast') {
       socket.emit('join-broadcast');
+      this.joinedBroadcastRoom = true;
     } else if (matchId) {
       socket.emit('join-match', { matchId });
       socket.emit('reconnect-match', { matchId });
+    }
+    if (options?.followBroadcast && mode !== 'broadcast') {
+      socket.emit('join-broadcast');
+      this.joinedBroadcastRoom = true;
     }
   }
 
@@ -348,9 +362,11 @@ export class GameSocketService {
   detach(): void {
     const socket = this.sockets.client;
     const matchId = this.matchId();
-    if (this.mode === 'broadcast') {
+    if (this.mode === 'broadcast' || this.joinedBroadcastRoom) {
       socket.emit('leave-broadcast');
-    } else if (matchId) {
+      this.joinedBroadcastRoom = false;
+    }
+    if (this.mode !== 'broadcast' && matchId) {
       socket.emit('leave-match', { matchId });
     }
     for (const unsub of this.unsubs) {
