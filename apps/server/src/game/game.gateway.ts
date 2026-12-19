@@ -29,6 +29,7 @@ import {
   RollDicePayload,
   ServerToClientEvents,
   UserRole,
+  GuestSessionDto,
 } from '@ludo-game/shared-types';
 import { AuthService } from '../auth/auth.service';
 import { MatchesService } from '../matches/matches.service';
@@ -38,9 +39,11 @@ import { PresenceService } from '../users/presence.service';
 import { SessionUser } from '../common/types';
 import { ADMIN_ROOM, BROADCAST_ROOM, matchRoom } from '../common/rooms';
 import { GameEngineError } from '@ludo-game/shared-types';
+import { GuestService } from '../rooms/guest.service';
+import { RoomsService } from '../rooms/rooms.service';
 
 type ArenaSocket = Socket<ClientToServerEvents, ServerToClientEvents> & {
-  data: { user?: SessionUser; matchId?: string };
+  data: { user?: SessionUser; guest?: GuestSessionDto; matchId?: string };
 };
 
 @WebSocketGateway({
@@ -55,7 +58,9 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     private readonly matches: MatchesService,
     private readonly broadcast: BroadcastService,
     private readonly realtime: RealtimeService,
-    private readonly presence: PresenceService
+    private readonly presence: PresenceService,
+    private readonly rooms: RoomsService,
+    private readonly guests: GuestService
   ) {}
 
   afterInit(server: Server<ClientToServerEvents, ServerToClientEvents>): void {
@@ -63,12 +68,11 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   }
 
   handleConnection(client: ArenaSocket): void {
-    const cookies = parseCookies(client.handshake.headers.cookie);
-    const user = this.auth.verifyToken(cookies[this.auth.cookieName]);
+    this.identify(client);
+    const user = client.data.user;
     if (!user) {
       return;
     }
-    client.data.user = user;
     this.presence.add(user.id, client.id);
     this.emitPresence();
   }
@@ -76,12 +80,17 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   async handleDisconnect(client: ArenaSocket): Promise<void> {
     const user = client.data.user;
     const matchId = client.data.matchId;
+    const playerId = this.playerId(client);
     if (user) {
       this.presence.remove(user.id, client.id);
       this.emitPresence();
     }
-    if (user && matchId) {
-      await this.matches.setConnected(matchId, user.id, false);
+    if (playerId && matchId) {
+      if (await this.rooms.isRoom(matchId)) {
+        await this.rooms.setConnected(matchId, playerId, false);
+      } else if (user) {
+        await this.matches.setConnected(matchId, user.id, false);
+      }
     }
   }
 
@@ -90,6 +99,11 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     @ConnectedSocket() client: ArenaSocket,
     @MessageBody() payload: JoinMatchPayload
   ): Promise<void> {
+    this.identify(client);
+    if (await this.rooms.isRoom(payload.matchId)) {
+      await this.joinRoom(client, payload.matchId);
+      return;
+    }
     const user = client.data.user;
     const isAdmin = user?.role === UserRole.ADMIN;
     let detail = await this.matches.getDetail(payload.matchId, user?.id ?? null, {
@@ -125,10 +139,16 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     @ConnectedSocket() client: ArenaSocket,
     @MessageBody() payload: JoinMatchPayload
   ): Promise<void> {
+    this.identify(client);
     const user = client.data.user;
+    const playerId = this.playerId(client);
     client.leave(matchRoom(payload.matchId));
     if (client.data.matchId === payload.matchId) {
       client.data.matchId = undefined;
+    }
+    if (payload.matchId && playerId && (await this.rooms.isRoom(payload.matchId))) {
+      await this.rooms.setConnected(payload.matchId, playerId, false);
+      return;
     }
     if (user && payload.matchId) {
       await this.matches.setConnected(payload.matchId, user.id, false);
@@ -148,8 +168,13 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     @ConnectedSocket() client: ArenaSocket,
     @MessageBody() payload: RollDicePayload
   ): Promise<void> {
-    const user = this.requireUser(client);
     try {
+      this.identify(client);
+      if (await this.rooms.isRoom(payload.matchId)) {
+        await this.rooms.rollDice(payload.matchId, this.requirePlayerId(client));
+        return;
+      }
+      const user = this.requireUser(client);
       await this.matches.rollDice(payload.matchId, user.id);
     } catch (error) {
       this.emitError(client, payload.matchId, error);
@@ -161,8 +186,13 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     @ConnectedSocket() client: ArenaSocket,
     @MessageBody() payload: MovePiecePayload
   ): Promise<void> {
-    const user = this.requireUser(client);
     try {
+      this.identify(client);
+      if (await this.rooms.isRoom(payload.matchId)) {
+        await this.rooms.movePiece(payload.matchId, this.requirePlayerId(client), payload.pieceId);
+        return;
+      }
+      const user = this.requireUser(client);
       await this.matches.movePiece(payload.matchId, user.id, payload.pieceId);
     } catch (error) {
       this.emitError(client, payload.matchId, error);
@@ -401,7 +431,79 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     }
   }
 
+  private async joinRoom(client: ArenaSocket, roomId: string): Promise<void> {
+    const playerId = this.playerId(client);
+    if (!playerId) {
+      client.emit('match-error', {
+        matchId: roomId,
+        code: 'UNAUTHENTICATED',
+        message: 'Join the room with a name first',
+      });
+      return;
+    }
+    const detail = await this.rooms.getDetailById(roomId, playerId);
+    if (!detail.seated) {
+      client.emit('match-error', {
+        matchId: roomId,
+        code: 'NOT_SEATED',
+        message: 'You are not in this room',
+      });
+      return;
+    }
+    if (client.data.matchId && client.data.matchId !== roomId) {
+      client.leave(matchRoom(client.data.matchId));
+    }
+    client.join(matchRoom(roomId));
+    client.data.matchId = roomId;
+    await this.rooms.setConnected(roomId, playerId, true);
+    const fresh = await this.rooms.getDetailById(roomId, playerId);
+    client.emit('player-ready', {
+      matchId: roomId,
+      playerId,
+      ready: true,
+      players: fresh.players.map((player) => ({
+        userId: player.id,
+        name: player.name,
+        color: player.color,
+        ready: player.ready,
+      })),
+    });
+    if (fresh.gameState) {
+      client.emit('match-state', { matchId: roomId, state: fresh.gameState });
+    }
+  }
+
+  private identify(client: ArenaSocket): void {
+    const cookies = parseCookies(cookieHeader(client));
+    const user = this.auth.verifyToken(cookies[this.auth.cookieName]);
+    const guest = this.guests.verifyGuest(cookies[this.guests.cookieName]);
+    if (guest) {
+      client.data.guest = guest;
+    } else {
+      delete client.data.guest;
+    }
+    if (user) {
+      client.data.user = user;
+    } else {
+      delete client.data.user;
+    }
+  }
+
+  private playerId(client: ArenaSocket): string | null {
+    return client.data.user?.id ?? client.data.guest?.id ?? null;
+  }
+
+  private requirePlayerId(client: ArenaSocket): string {
+    this.identify(client);
+    const id = this.playerId(client);
+    if (!id) {
+      throw new Error('UNAUTHENTICATED');
+    }
+    return id;
+  }
+
   private requireUser(client: ArenaSocket): SessionUser {
+    this.identify(client);
     if (!client.data.user) {
       throw new Error('UNAUTHENTICATED');
     }
@@ -429,6 +531,15 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     const message = error instanceof Error ? error.message : 'Unexpected error';
     client.emit('match-error', { matchId, code: 'MATCH_ERROR', message });
   }
+}
+
+function cookieHeader(client: ArenaSocket): string | undefined {
+  const handshake = client.handshake.headers.cookie;
+  if (handshake) {
+    return handshake;
+  }
+  const requestCookie = client.request?.headers?.cookie;
+  return typeof requestCookie === 'string' ? requestCookie : undefined;
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {

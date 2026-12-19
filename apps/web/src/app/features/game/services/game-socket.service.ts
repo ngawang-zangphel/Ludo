@@ -104,6 +104,8 @@ export class GameSocketService {
   /** True during countdown and Marriage deal animation. */
   readonly introBusy = signal(false);
   readonly marriageDeal = signal<MarriageDealProgress | null>(null);
+  /** Seat id for this table: logged-in user, or a guest room player. */
+  readonly viewerId = signal<string | null>(null);
 
   readonly currentPlayer = computed(() => {
     const match = this.state();
@@ -111,11 +113,11 @@ export class GameSocketService {
   });
 
   readonly me = computed(() => {
-    const userId = this.auth.user()?.id;
+    const userId = this.currentViewerId();
     return this.state()?.players.find((player) => player.id === userId) ?? null;
   });
 
-  readonly isMyTurn = computed(() => this.currentPlayer()?.id === this.auth.user()?.id);
+  readonly isMyTurn = computed(() => this.currentPlayer()?.id === this.currentViewerId());
 
   readonly canRoll = computed(() => {
     const match = this.state();
@@ -203,12 +205,13 @@ export class GameSocketService {
   attach(
     matchId: string | null,
     mode: GameAttachMode = 'player',
-    options?: { followBroadcast?: boolean }
+    options?: { followBroadcast?: boolean; viewerId?: string | null }
   ): void {
     this.detach();
     this.mode = mode;
+    this.viewerId.set(options?.viewerId ?? this.auth.user()?.id ?? null);
     this.matchId.set(matchId);
-    const socket = this.sockets.connect();
+    const socket = mode === 'player' ? this.sockets.reconnect() : this.sockets.connect();
 
     this.listen('match-state', (payload: MatchStatePayload) => {
       if (payload.matchId === this.matchId()) {
@@ -400,6 +403,11 @@ export class GameSocketService {
     this.startCountdown.set(null);
     this.introBusy.set(false);
     this.marriageDeal.set(null);
+    this.viewerId.set(null);
+  }
+
+  private currentViewerId(): string | null {
+    return this.viewerId() ?? this.auth.user()?.id ?? null;
   }
 
   roll(): void {
@@ -700,8 +708,19 @@ export class GameSocketService {
   }
 
   private applyState(state: GameState): void {
+    const previous = this.state();
     this.state.set(state);
     this.status.set(state.status);
+    if (previous) {
+      const quit = state.players.find(
+        (player) =>
+          player.eliminated === true &&
+          previous.players.find((entry) => entry.id === player.id)?.eliminated !== true
+      );
+      if (quit) {
+        this.lastEvent.set(`${quit.name} quit`);
+      }
+    }
     if (this.introBusy() && isMarriageState(state) && !this.marriageDeal()) {
       const stockBonus =
         state.players.reduce((sum, player) => sum + player.hand.length, 0) + state.discard.length;

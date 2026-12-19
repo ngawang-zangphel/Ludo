@@ -58,6 +58,9 @@ export function formatGameEvents(types: string[]): string {
   if (types.includes('LANDED_ON_LADDER')) {
     return 'Climbed a ladder';
   }
+  if (types.includes('PLAYER_REMOVED')) {
+    return 'Player quit';
+  }
   if (types.includes('PLAYER_FINISHED') || types.includes('MATCH_FINISHED')) {
     return 'Reached 100';
   }

@@ -10,6 +10,7 @@ import { BroadcastModule } from '../broadcast/broadcast.module';
 import { RealtimeModule } from '../realtime/realtime.module';
 import { SeedModule } from '../seed/seed.module';
 import { SnakesBoardsModule } from '../snakes-boards/snakes-boards.module';
+import { RoomsModule } from '../rooms/rooms.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 
@@ -45,6 +46,7 @@ import { AppService } from './app.service';
     TournamentsModule,
     SnakesBoardsModule,
     MatchesModule,
+    RoomsModule,
     BroadcastModule,
     GameModule,
     SeedModule,

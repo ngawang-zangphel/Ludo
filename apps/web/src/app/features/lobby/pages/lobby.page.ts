@@ -64,7 +64,8 @@ import { formatDuration, gameTypeLabel, httpErrorMessage, playerNames } from '..
             <p class="mt-2 text-sm text-arena-mist/60">
               Hang tight — an admin will invite you when a match is ready.
             </p>
-            <a routerLink="/profile" class="mt-4 inline-block text-sm text-arena-gold hover:underline">Edit your profile</a>
+            <a routerLink="/friends" class="mt-4 inline-block text-sm text-arena-gold hover:underline">Play with friends</a>
+            <a routerLink="/profile" class="mt-3 block text-sm text-arena-gold hover:underline">Edit your profile</a>
           </div>
         }
       </div>

@@ -7,3 +7,4 @@ export * from './lib/api';
 export * from './lib/dice-timing';
 export * from './lib/snakes-layout';
 export * from './lib/marriage';
+export * from './lib/rooms';

@@ -13,6 +13,9 @@ import {
   ParticipantDto,
   SnakesBoardLayout,
   SnakesCustomBoardDto,
+  CreateRoomDto,
+  JoinRoomDto,
+  RoomDetailDto,
   SnakesLevelId,
   TournamentDto,
   TournamentSnakesRulesUpdateDto,
@@ -390,5 +393,31 @@ export class ArenaApiService {
 
   deleteUser(id: string): Promise<{ ok: true }> {
     return firstValueFrom(this.http.delete<{ ok: true }>(`/api/users/${id}`));
+  }
+
+  createRoom(body: CreateRoomDto): Promise<RoomDetailDto> {
+    return firstValueFrom(this.http.post<RoomDetailDto>('/api/rooms', body));
+  }
+
+  roomByCode(code: string): Promise<RoomDetailDto> {
+    return firstValueFrom(this.http.get<RoomDetailDto>(`/api/rooms/code/${encodeURIComponent(code)}`));
+  }
+
+  joinRoom(code: string, body: JoinRoomDto = {}): Promise<RoomDetailDto> {
+    return firstValueFrom(
+      this.http.post<RoomDetailDto>(`/api/rooms/code/${encodeURIComponent(code)}/join`, body)
+    );
+  }
+
+  startRoom(code: string): Promise<RoomDetailDto> {
+    return firstValueFrom(
+      this.http.post<RoomDetailDto>(`/api/rooms/code/${encodeURIComponent(code)}/start`, {})
+    );
+  }
+
+  leaveRoom(code: string): Promise<RoomDetailDto> {
+    return firstValueFrom(
+      this.http.post<RoomDetailDto>(`/api/rooms/code/${encodeURIComponent(code)}/leave`, {})
+    );
   }
 }

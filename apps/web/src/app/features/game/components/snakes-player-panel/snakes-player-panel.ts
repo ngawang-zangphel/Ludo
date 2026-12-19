@@ -26,7 +26,7 @@ import { PLAYER_SWATCH } from '../../models/theme';
       <div class="snakes-badge-copy">
         <p class="snakes-badge-name">{{ player().name }}</p>
         <p class="snakes-badge-meta">
-          <span>{{ squareLabel() }}</span>
+          <span>{{ player().eliminated ? 'Quit' : squareLabel() }}</span>
           @if (active() && !player().eliminated && !player().finishedPosition) {
             <span class="arena-seat-turn">Turn</span>
           }

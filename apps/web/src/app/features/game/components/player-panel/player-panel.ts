@@ -27,7 +27,9 @@ import { DiceComponent } from '../dice/dice';
         </svg>
       </span>
       <div class="king-well" [class.is-live]="active()">
-        @if (active() && !player().eliminated) {
+        @if (player().eliminated) {
+          <span class="text-[0.65rem] uppercase tracking-[0.18em] text-arena-mist/80">Quit</span>
+        } @else if (active()) {
           <ludo-dice
             [value]="diceValue()"
             [state]="diceUi()"

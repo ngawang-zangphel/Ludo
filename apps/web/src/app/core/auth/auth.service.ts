@@ -18,7 +18,7 @@ export class AuthService {
     try {
       const response = await firstValueFrom(this.http.get<AuthResponseDto>('/api/auth/me'));
       this.user.set(response.user);
-      this.sockets.connect();
+      this.sockets.reconnect();
     } catch {
       this.user.set(null);
       this.sockets.disconnect();
@@ -32,7 +32,7 @@ export class AuthService {
       this.http.post<AuthResponseDto>('/api/auth/login', { email, password })
     );
     this.user.set(response.user);
-    this.sockets.connect();
+    this.sockets.reconnect();
     return response.user;
   }
 
@@ -41,7 +41,7 @@ export class AuthService {
       this.http.post<AuthResponseDto>('/api/auth/register', { name, email, password })
     );
     this.user.set(response.user);
-    this.sockets.connect();
+    this.sockets.reconnect();
     return response.user;
   }
 

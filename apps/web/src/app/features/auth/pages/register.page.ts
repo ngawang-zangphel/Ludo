@@ -98,8 +98,9 @@ import { httpErrorMessage } from '../../../shared/format';
           <a routerLink="/login" class="text-arena-gold hover:underline">Sign in</a>
         </p>
         <p class="mt-3 text-center text-sm text-arena-mist/70">
-          Or
           Or play
+          <a routerLink="/friends" class="text-arena-gold hover:underline">with friends</a>
+          /
           <a routerLink="/local" class="text-arena-gold hover:underline">hot-seat</a>
           /
           <a routerLink="/broadcast" class="text-arena-gold hover:underline">watch the live broadcast</a>

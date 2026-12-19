@@ -40,6 +40,26 @@ export const appRoutes: Route[] = [
       ),
   },
   {
+    path: 'friends',
+    loadComponent: () =>
+      import('./features/rooms/pages/friends.page').then((module) => module.FriendsPage),
+  },
+  {
+    path: 'join',
+    loadComponent: () =>
+      import('./features/rooms/pages/join-room.page').then((module) => module.JoinRoomPage),
+  },
+  {
+    path: 'join/:code',
+    loadComponent: () =>
+      import('./features/rooms/pages/join-room.page').then((module) => module.JoinRoomPage),
+  },
+  {
+    path: 'room/:code',
+    loadComponent: () =>
+      import('./features/rooms/pages/room.page').then((module) => module.RoomPage),
+  },
+  {
     path: 'admin',
     canActivate: [adminGuard],
     loadComponent: () =>

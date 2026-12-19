@@ -41,6 +41,12 @@ export class SocketService {
     return this.socket;
   }
 
+  /** Drop the current handshake and open a new one so fresh auth cookies are sent. */
+  reconnect(): Socket {
+    this.disconnect();
+    return this.connect();
+  }
+
   get client(): Socket {
     return this.connect();
   }
